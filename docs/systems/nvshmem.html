@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="NVSHMEM's symmetric memory, GPU-side put/get, signals and completion, connected to NCCL, CUDA P2P, NVLink, GPUDirect RDMA, IBGDA, and MoE communication.">
+  <title>NVSHMEM — GPU-Initiated Communication Across GPUs</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <script>
+    MathJax = {
+      tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre'] }
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js" async></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      --bg: #ffffff; --surface: #f8f9fa; --border: #e8eaed;
+      --text: #1a1a2e; --muted: #6b7280; --accent: #6d28d9;
+      --accent-light: #f5f3ff; --nav-bg: rgba(255,255,255,0.92);
+      --note-bg: #fffbeb; --note-border: #f59e0b; --note-fg: #78350f;
+      --fig-bg: #ffffff; --plot-grid: #eceef1; --plot-axis: #c7cbd1;
+      --plot-tick: #6b7280; --plot-gray: #9ca3af; --plot-violet: #6d28d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #0f1115; --surface: #171b21; --border: #262b33;
+        --text: #e5e7eb; --muted: #9aa1ab; --accent: #a78bfa;
+        --accent-light: #1a1626; --nav-bg: rgba(15,17,21,0.9);
+        --note-bg: #251c0b; --note-border: #b45309; --note-fg: #fcd34d;
+        --fig-bg: #14181e; --plot-grid: #232830; --plot-axis: #3a4149;
+        --plot-tick: #9aa1ab; --plot-gray: #9ca3af; --plot-violet: #a78bfa;
+      }
+    }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--text); margin: 0; line-height: 1.75; font-size: 16px; }
+    a { color: var(--accent); }
+    a:hover { text-decoration: none; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    nav { position: sticky; top: 0; z-index: 100; background: var(--nav-bg); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); padding: 0 24px; display: flex; align-items: center; gap: 24px; height: 52px; }
+    .nav-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 0.9rem; color: var(--accent); text-decoration: none; white-space: nowrap; }
+    .nav-links { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; }
+    .nav-links a { font-size: 0.82rem; color: var(--muted); text-decoration: none; padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
+    .nav-links a:hover { color: var(--accent); background: var(--accent-light); }
+    .hero { background: linear-gradient(135deg, #3b0764 0%, #6d28d9 100%); color: white; padding: 56px 24px 48px; text-align: center; }
+    .hero h1 { font-size: clamp(1.5rem, 4vw, 2.2rem); font-weight: 600; margin: 0 0 12px; letter-spacing: -0.02em; }
+    .hero p { margin: 0 auto; opacity: 0.9; font-size: 0.97rem; max-width: 680px; }
+    .hero-pill { display: inline-block; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.25); border-radius: 100px; font-size: 0.78rem; padding: 3px 12px; margin-bottom: 16px; text-transform: uppercase; }
+    .page-wrap { max-width: 860px; margin: 0 auto; padding: 40px 24px 72px; }
+    h2 { font-size: 1.2rem; margin: 2.8em 0 0.8em; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+    h3 { font-size: 1rem; margin: 1.6em 0 0.4em; }
+    [id] { scroll-margin-top: 72px; }
+    p { margin: 0.7em 0; }
+    ul, ol { padding-left: 1.5em; }
+    li { margin-bottom: 0.5em; }
+    code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.88em; background: var(--surface); padding: 1px 4px; border-radius: 4px; }
+    p code, li code { overflow-wrap: anywhere; }
+    pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.6; }
+    pre code { background: none; padding: 0; font-size: inherit; }
+    .table-wrap { overflow-x: auto; margin: 1.2em 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+    th, td { border: 1px solid var(--border); padding: 10px 12px; text-align: left; vertical-align: top; }
+    th { background: var(--surface); font-size: 0.82rem; }
+    .xref, .result { background: var(--accent-light); border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; margin: 1.4em 0; }
+    .note { background: var(--note-bg); border-left: 3px solid var(--note-border); color: var(--note-fg); padding: 12px 16px; margin: 1.2em 0; font-size: 0.93rem; }
+    .equation { overflow-x: auto; padding: 4px 0; }
+    .figure {
+      background: var(--fig-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 16px 14px;
+      margin: 1.6em 0;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .figure canvas { width: 100%; height: 300px; display: block; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: center; margin-top: 12px; font-size: 0.82rem; color: var(--text); }
+    .legend-item { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .lg { display: inline-block; width: 22px; height: 3px; border-radius: 2px; background: var(--c); }
+    .lg.dash { background: repeating-linear-gradient(90deg, var(--plot-gray) 0 5px, transparent 5px 9px); }
+    .figure-caption { font-size: 0.85rem; color: var(--muted); line-height: 1.6; margin: 14px 4px 2px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 16px; font-size: 0.85rem; }
+    .controls label { display: flex; flex-direction: column; flex: 1 1 230px; gap: 6px; }
+    input[type=range] { width: 100%; accent-color: var(--accent); }
+    .readout { font-size: 0.88rem; }
+    footer { border-top: 1px solid var(--border); padding: 24px; text-align: center; color: var(--muted); font-size: 0.82rem; }
+    @media (max-width: 600px) { nav { padding: 0 16px; gap: 14px; } .page-wrap { padding: 28px 16px 56px; } .hero { padding: 40px 16px 36px; } }
+  </style>
+</head>
+<body>
+<nav aria-label="Page navigation">
+  <a class="nav-brand" href="../index.html" aria-label="Home — all notes"><svg class="nav-home" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>NVSHMEM</a>
+  <div class="nav-links">
+    <a href="../index.html#systems-communication-and-parallelism">↑ Communication &amp; Parallelism</a>
+    <a href="#layers">The layers</a>
+    <a href="#memory">Symmetric memory</a>
+    <a href="#ordering">Correctness</a>
+    <a href="#paths">Hardware paths</a>
+    <a href="#nccl">NCCL comparison</a>
+    <a href="#overlap">Overlap model</a>
+    <a href="#moe">MoE &amp; DeepEP</a>
+    <a href="#sources">Sources</a>
+  </div>
+</nav>
+<header class="hero">
+  <span class="hero-pill">Systems · Communication &amp; Parallelism</span>
+  <h1>NVSHMEM — GPU-Initiated Communication</h1>
+  <p>A kernel can write another GPU's buffer, signal that a tile is ready, and keep computing.
+    How that programming model relates to NCCL, CUDA peer access, NVLink, and the RDMA network —
+    and which ordering guarantees make it safe.</p>
+</header>
+<main class="page-wrap">
+  <div class="xref">
+    Read <a href="collectives.html">Sharding &amp; Collectives</a> for <em>what</em> an AllReduce or
+    AlltoAll computes, <a href="nccl.html">NCCL</a> for ready-made collective implementations, and
+    <a href="../hardware/gpu-interconnect.html">GPU Interconnect</a> for the physical paths.
+    This page explains the <strong>one-sided, kernel-level programming model</strong> between them.
+  </div>
+
+  <h2 id="layers">1 · NVSHMEM is a library, not another interconnect</h2>
+  <p><strong>NVSHMEM</strong> is NVIDIA's GPU-oriented implementation of an OpenSHMEM-style
+    <strong>partitioned global address space (PGAS)</strong>. Each participating process owns a
+    partition of remotely accessible GPU memory. A CUDA thread can issue a <em>put</em> to another
+    partition or a <em>get</em> from it without asking the destination to post a matching receive.
+    NVSHMEM also supplies atomics, signals, synchronization, and collectives; it is not just a
+    remote <code>memcpy</code>. <a href="#src-using">[1]</a></p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Question</th><th scope="col">Relevant layer</th><th scope="col">Do not confuse it with…</th></tr></thead>
+      <tbody>
+        <tr><td>What must the ranks compute?</td><td>AllReduce, AllGather, ReduceScatter, AlltoAll</td><td>A particular library or topology.</td></tr>
+        <tr><td>Who implements communication?</td><td>NCCL's library operations; custom kernels using NVSHMEM or NCCL's device API</td><td>The wires carrying the bytes.</td></tr>
+        <tr><td>Can a GPU address a peer's memory?</td><td>CUDA P2P mappings; NVSHMEM symmetric addressing</td><td>Coherent shared memory or automatic synchronization.</td></tr>
+        <tr><td>Which scale-up path connects GPUs?</td><td>NVLink, often switched by NVSwitch; PCIe P2P where supported</td><td>NCCL or NVSHMEM: both can use available peer paths.</td></tr>
+        <tr><td>Which scale-out fabric connects NICs?</td><td>InfiniBand or Ethernet carrying RoCE</td><td>A GPU memory API.</td></tr>
+        <tr><td>Can a NIC access GPU memory directly?</td><td>GPUDirect RDMA</td><td>Who posts the NIC work.</td></tr>
+        <tr><td>Can the GPU initiate network work without a CPU proxy?</td><td>A supported GPU-driven transport, such as NVSHMEM's IBGDA</td><td>All configurations of GPU-initiated APIs.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>These are composable layers, not mutually exclusive products. A single training step can
+    use NCCL for gradient collectives and NVSHMEM for a custom expert-dispatch kernel, with both
+    sharing the same NVLink fabric and NICs. That does not make NVSHMEM a mandatory dependency of
+    NCCL, nor does it give either library extra physical bandwidth.</p>
+
+  <h2 id="memory">2 · Symmetric memory: same logical object, different local pointers</h2>
+  <p>A <strong>processing element (PE)</strong> is an NVSHMEM process, identified by an integer.
+    Under the documented execution restrictions each PE uses one GPU, and a GPU must not be shared
+    by multiple PEs. Initialization and symmetric allocation are collective: all PEs participate,
+    making matching allocations in the same order with the same sizes. Each allocation reserves
+    a corresponding object on every PE, not one physical buffer shared by all GPUs.
+    <a href="#src-using">[1]</a> <a href="#src-memory">[2]</a></p>
+  <pre aria-label="Symmetric addressing across two GPUs"><code>PE 0 / GPU 0                         PE 1 / GPU 1
+local inbox pointer: p0              local inbox pointer: p1
+[ inbox: N floats ][ ready ]         [ inbox: N floats ][ ready ]
+         |                                   ^
+         +--- put(p0 + offset, ..., PE=1) ----+
+              targets p1 + offset
+
+p0 and p1 need not have the same numeric address.
+Private allocations remain outside this symmetric-address contract.</code></pre>
+  <p>The remote address is expressed as <strong>(my local symmetric pointer + offset, destination
+    PE)</strong>. NVSHMEM translates it to the corresponding object at that PE. The pointer is valid
+    for ordinary local GPU loads/stores, but sending its numeric value to another process does not
+    make it a valid symmetric pointer there. Symmetry is an <em>allocation and addressing contract</em>,
+    not CUDA Unified Memory, automatic migration, identical contents, or cache coherence.</p>
+  <p>For a directly reachable peer, <code>nvshmem_ptr(local_symmetric_pointer, pe)</code> can return
+    a pointer usable for direct loads/stores; otherwise it returns null. That returned peer pointer
+    is <em>not</em> the local symmetric address to pass back into put/get routines.
+    Newer registration APIs support additional local buffer use cases, but an arbitrary
+    <code>cudaMalloc</code> allocation is not automatically a symmetric remote destination.
+    Follow each routine's source/destination requirements. <a href="#src-memory">[2]</a></p>
+  <div class="note"><strong>One-sided does not mean uncoordinated.</strong> The target need not post
+    a receive for each transfer. The application still needs agreed buffer layouts, capacity,
+    ownership, readiness, and a rule for when a producer may overwrite a consumed slot.</div>
+
+  <h2 id="ordering">3 · Issue, completion, and consumption are different events</h2>
+  <p>The most important distinction is not <em>which call moves bytes</em>, but <em>when someone
+    may reuse or read those bytes</em>. A nonblocking-immediate (<code>_nbi</code>) call returns
+    after initiating work; return alone does not make its source reusable or its destination
+    ready. Even a blocking put returning only establishes local source completion, not that a
+    remote consumer has read the payload. <a href="#src-ordering">[3]</a> <a href="#src-signal">[4]</a></p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Primitive</th><th scope="col">What it establishes</th><th scope="col">What it does not establish</th></tr></thead>
+      <tbody>
+        <tr><td>Put / get</td><td>Push local data to a remote symmetric object / pull remote data locally. Blocking get returns with the result available.</td><td>Automatic producer–consumer coordination.</td></tr>
+        <tr><td>Atomic operation</td><td>An atomic update under NVSHMEM's datatype and access rules, useful for counters or reservations.</td><td>Ordering of unrelated payload writes or safe mixing with arbitrary concurrent plain stores.</td></tr>
+        <tr><td><code>nvshmem_fence()</code></td><td>Delivery ordering for covered operations to the <em>same</em> destination PE.</td><td>Completion; ordering across different destinations; completion of nonblocking gets.</td></tr>
+        <tr><td><code>nvshmem_quiet()</code></td><td>Completion of prior covered operations issued by the calling PE, with proper issuing-thread ordering.</td><td>A collective rendezvous, receiver notification, or proof the receiver has consumed the data.</td></tr>
+        <tr><td>Put-with-signal + signal wait</td><td>The observed signal certifies delivery of <em>that operation's</em> payload; the wait orders the consumer's accesses.</td><td>Completion of unrelated transfers, or permission to overwrite a still-used receive slot.</td></tr>
+        <tr><td>Barrier</td><td>Rendezvous plus the documented completion guarantees for participating PEs.</td><td>A free replacement for fine-grained readiness; every participant must reach it.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>For separate data and flag operations, the producer needs appropriate ordering before
+    publishing the flag. Put-with-signal packages that relationship for <em>its own payload</em>.
+    The receiver must use the matching NVSHMEM wait/test contract, not assume that a plain
+    <code>volatile</code> polling loop or a CUDA block barrier provides inter-GPU ordering.
+    <a href="#src-signal">[4]</a> <a href="#src-sync">[5]</a></p>
+
+  <h3>A one-shot producer/consumer exchange</h3>
+  <p>This illustrative CUDA <strong>kernel fragment</strong> assumes exactly two PEs, one block
+    with one thread on each GPU, and distinct symmetric <code>inbox</code>, <code>outbox</code>,
+    and <code>ready</code> allocations. It demonstrates semantics, not a tuned transfer or a
+    standalone runnable program; it has not been GPU-validated here.</p>
+  <pre><code>__global__ void exchange_once(float *inbox, const float *outbox,
+                              uint64_t *ready, float *result, int n) {
+    if (nvshmem_my_pe() == 0) {
+        nvshmem_float_put_signal_nbi(
+            inbox, outbox, n, ready, 1, NVSHMEM_SIGNAL_SET, 1);
+        nvshmem_quiet();  // Source can now be reused; receiver may still be computing.
+    } else {
+        nvshmem_signal_wait_until(ready, NVSHMEM_CMP_EQ, 1);
+        for (int i = 0; i &lt; n; ++i)
+            result[i] = 2.0f * inbox[i];
+    }
+}</code></pre>
+  <ol>
+    <li><strong>Set up collectively.</strong> Initialize NVSHMEM, bind each PE to a different GPU,
+      and make matching allocations. <code>result</code> may be private local GPU memory;
+      all float buffers have at least <code>n</code> elements.</li>
+    <li><strong>Initialize before publishing.</strong> Fill PE 0's outbox and zero the
+      <code>uint64_t</code> signal on each GPU. Order initialization and an
+      <code>nvshmemx_barrier_all_on_stream</code> before the exchange on the same stream, so the
+      receiver cannot zero a signal that the producer has already set.</li>
+    <li><strong>Launch with progress guarantees.</strong> Because this kernel waits on another PE,
+      both PEs use <code>nvshmemx_collective_launch</code>, with a supported grid size and
+      <code>dim3(1)</code> block/grid dimensions here. A regular oversubscribed CUDA launch is
+      not a general substitute for the collective-launch contract. <a href="#src-using">[1]</a></li>
+    <li><strong>Complete the epoch.</strong> Enqueue a stream-ordered NVSHMEM barrier after the
+      kernel, synchronize the stream before host inspection, and only then collectively free
+      allocations and finalize. For repeated messages, add acknowledgments/credits and sequence
+      numbers or double buffering; <code>quiet</code> is not a receiver-consumed acknowledgment.</li>
+  </ol>
+  <div class="note">
+    <strong>Respect scope.</strong> CPU-side quiet does not drain GPU-issued work. Use GPU-side
+    completion plus CUDA stream ordering, or the appropriate stream-based NVSHMEM API.
+    If several CUDA threads issue work, synchronize them before an elected thread completes it;
+    warp/block-scoped APIs require their participating threads to call consistently.
+    Collective launch cannot repair cyclic waits or mismatched collective participation.
+    <a href="#src-ordering">[3]</a>
+  </div>
+
+  <h2 id="paths">4 · One API, different physical and control paths</h2>
+  <h3>Peer-accessible GPUs: NVLink/NVSwitch or supported PCIe P2P</h3>
+  <p>CUDA peer access makes another GPU's memory reachable through supported mappings. NVSHMEM
+    can use these paths for intra-domain data movement; direct peer loads/stores are possible
+    when <code>nvshmem_ptr</code> succeeds. NVLink is the link and NVSwitch switches those links.
+    PCIe can also support GPU peer traffic, but sharing a host does not guarantee P2P reachability:
+    the GPUs, PCIe topology, drivers, and platform policy matter. NCCL's LSA device API uses
+    the same notion of load/store-accessible peers. <a href="#src-nccl">[6]</a></p>
+  <pre><code>GPU A kernel -> peer-access path -> [NVSwitch, if present] -> GPU B HBM
+                NVLink, or supported PCIe P2P</code></pre>
+  <p>A scale-up domain is not necessarily an eight-GPU server. Rack-scale NVLink systems move
+    that boundary outward; consult the <a href="../hardware/gpu-generations.html#nvl72">GPU
+    generations guide</a> rather than treating “local server” and “NVLink domain” as synonyms.</p>
+
+  <h3>Network-reachable GPUs: RDMA and GPUDirect RDMA</h3>
+  <pre><code>GPU A HBM &lt;-> NIC A -> InfiniBand / RoCE fabric -> NIC B &lt;-> GPU B HBM
+             GPUDirect RDMA                         GPUDirect RDMA</code></pre>
+  <p>RDMA provides NIC-mediated remote access; <strong>GPUDirect RDMA</strong> enables a compatible
+    NIC to access GPU memory without staging the payload in host RAM. It does not turn a remote
+    network address into an ordinary CUDA peer pointer, and it does not itself define NVSHMEM
+    allocation, signal, or completion semantics. See the
+    <a href="../hardware/gpu-interconnect.html#network">interconnect guide's end-to-end path</a>.
+    <a href="#src-rdma">[7]</a></p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Control path</th><th scope="col">Who submits network work?</th><th scope="col">Where does the payload go?</th></tr></thead>
+      <tbody>
+        <tr><td>GPU-initiated API with a CPU proxy transport</td><td>The kernel requests communication; a CPU proxy drives NIC work.</td><td>Still GPU memory ↔ NIC ↔ network when GPUDirect RDMA is active.</td></tr>
+        <tr><td>GPU-driven transport such as IBGDA</td><td>The GPU drives supported NIC work submission, avoiding that per-transfer CPU proxy path.</td><td>GPU memory ↔ NIC ↔ network; the physical bandwidth ceiling remains.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>IBGDA</strong> is NVSHMEM's InfiniBand GPUDirect Async transport, exposing
+    GPUDirect Async Kernel-Initiated communication (GDAKI). It needs a supported GPU/NIC/driver
+    configuration; calling a device-side NVSHMEM routine does not prove IBGDA is enabled.
+    Host-side initialization, memory registration, and connection setup still exist. Check the
+    installed release's transport documentation rather than assuming every API call is
+    CPU-free. <a href="#src-using">[1]</a></p>
+  <div class="result"><strong>Three separate claims:</strong> “the GPU requests the transfer,”
+    “the payload bypasses host memory,” and “the GPU submits NIC work without a CPU proxy.”
+    GPU-initiated APIs, GPUDirect RDMA, and GPU-driven transports answer those different questions.</div>
+
+  <h2 id="nccl">5 · NCCL versus NVSHMEM: compare APIs, not slogans</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Interface</th><th scope="col">What you ask for</th><th scope="col">What you take responsibility for</th></tr></thead>
+      <tbody>
+        <tr><td>NCCL's conventional host API</td><td>Enqueue a collective or matched send/recv on a CUDA stream; NCCL executes GPU communication.</td><td>Communicators, matching calls, buffers, and stream dependencies; NCCL owns its communication algorithm.</td></tr>
+        <tr><td>NVSHMEM</td><td>Address a PE's symmetric objects with put/get, atomics, signals, and collective routines, including from kernels.</td><td>For custom protocols: layout, producer/consumer ordering, slot lifetime, work scheduling, and progress.</td></tr>
+        <tr><td>NCCL's device API</td><td>Use load/store-accessible (LSA), multicast, or GPU-Initiated Networking (GIN) facilities from custom CUDA kernels.</td><td>Device communicator/window setup and the correctness and performance of the custom kernel/protocol.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The historical shorthand “NCCL is host-driven, NVSHMEM is GPU-driven” is now incomplete.
+    NVIDIA documents a <strong>NCCL device API starting in 2.28</strong>, with <strong>GIN since
+    2.28.7</strong>. Its device communication uses symmetric memory windows; its networking
+    backends also have distinct CPU-proxy and GPU-driven paths. This overlaps with NVSHMEM's
+    use cases, but the APIs and setup contracts are not interchangeable. Conversely, NVSHMEM has
+    host/stream APIs and collectives, so it is not “device-only point-to-point.”
+    <a href="#src-nccl">[6]</a></p>
+  <p><strong>Default choice:</strong> use a framework's established NCCL path for standard
+    dense collectives. Consider kernel-level communication when measured costs come from
+    irregular destinations, fine-grained readiness, intermediate staging, or opportunities to
+    fuse communication with computation. Compare NVSHMEM and NCCL device facilities against
+    the requirements of the actual kernel, supported transports, and integration burden.</p>
+  <p>Both can overlap work, both can consume SM/HBM/network resources, and either can perform
+    poorly with a bad schedule. CUDA streams and graphs already reduce some host overhead without
+    rewriting a collective; see <a href="cuda-streams.html">CUDA Streams</a> and
+    <a href="cuda-graphs.html">CUDA Graphs</a>. “Uses NVSHMEM” alone is not a performance result.</p>
+
+  <h2 id="overlap">6 · Why communicate inside a kernel? Earlier readiness, not faster wires</h2>
+  <p>Suppose a producer computes \(V\) bytes of output in total compute time \(C\). Instead of
+    computing everything and then transferring everything, it can publish one completed chunk
+    at a time. With \(k\) equal chunks, effective bandwidth \(B\), and serialized per-chunk
+    communication overhead \(\alpha\), define:</p>
+  <div class="equation">\[
+    c = C/k,\qquad d = \alpha + V/(kB).
+  \]</div>
+  <p>For a deliberately simplified two-stage pipeline — one compute stage and one communication
+    stage, with independent resources and no receiver compute cost — the times are:</p>
+  <div class="equation">\[
+    T_{\mathrm{phased}} = k(c+d) = C + k\alpha + V/B,
+    \qquad
+    T_{\mathrm{pipelined}} = c+d+(k-1)\max(c,d).
+  \]</div>
+  <p>The first chunk pays both stages; each additional chunk completes at the slower stage's
+    cadence. At \(k=1\), the schedules are identical. More chunks can expose overlap, but
+    \(k\alpha\) eventually dominates. This is a <strong>schedule model, not an NVSHMEM-versus-NCCL
+    benchmark</strong>: either library can support overlapping designs, and real contention can
+    make a fused implementation worse than this idealization.</p>
+  <div class="figure">
+    <div class="controls">
+      <label for="bandwidth"><span>Effective bandwidth B: <output id="bandwidth-value" for="bandwidth">50</output> GB/s</span>
+        <input id="bandwidth" type="range" min="25" max="450" step="5" value="50">
+      </label>
+      <label for="overhead"><span>Per-chunk overhead α: <output id="overhead-value" for="overhead">2.0</output> µs</span>
+        <input id="overhead" type="range" min="0.2" max="8" step="0.2" value="2">
+      </label>
+    </div>
+    <canvas id="plot-overlap" role="img" aria-label="Illustrative total latency against chunk count for phased and pipelined compute and communication" aria-describedby="overlap-caption overlap-readout">Phased time is C + kα + V/B. Pipelined time is c + d + (k − 1) max(c, d); both coincide at one chunk.</canvas>
+    <div class="legend">
+      <span class="legend-item"><span class="lg dash"></span> Compute all, then transfer all</span>
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-violet)"></span> Publish chunks as ready</span>
+    </div>
+    <p class="readout" id="overlap-readout" aria-live="polite"></p>
+    <p class="figure-caption" id="overlap-caption"><strong>Finer granularity helps only until overhead takes over.</strong>
+      Fixed total payload V = 4 MB (decimal) and compute C = 80 µs. Sweep 1–64 chunks; the curves
+      interpolate the model while the reported best chunk count is an integer. Bandwidth is an
+      illustrative effective one-way rate, not a hardware specification. No launch cost, queue
+      contention, synchronization stalls, or compute slowdown from communication is modeled.</p>
+    <noscript><p>Enable JavaScript to adjust the model. The equations above describe both schedules without it.</p></noscript>
+  </div>
+  <p>Kernel-level put/signal can make this producer-readiness schedule natural, without returning
+    routing decisions to the CPU for every chunk. It does not remove the need for efficient
+    batching: sending a tiny remote operation for every scalar can waste NIC transaction rate,
+    increase signaling overhead, and steal resources from the compute one wanted to overlap.</p>
+
+  <h2 id="moe">7 · MoE dispatch connects the layers — DeepEP is version-dependent</h2>
+  <p><a href="moe-parallelism.html#dispatch">Expert-parallel dispatch</a> moves token activations
+    to the GPUs holding selected experts; combine returns expert outputs to the originating
+    tokens. The mathematical pattern is all-to-all, often with uneven per-peer counts. A
+    specialized implementation can route directly into destination slots, batch transfers,
+    notify readiness, and overlap independent work rather than materialize every intermediate
+    buffer between separate kernels.</p>
+  <ol>
+    <li><strong>Route and reserve.</strong> Derive per-destination counts and collision-free slots
+      from GPU-resident routing metadata. Bound capacity; one-sided writes do not solve overflow.</li>
+    <li><strong>Move and publish.</strong> Transfer packed token payloads over peer paths or RDMA,
+      then publish the readiness guaranteed by that protocol.</li>
+    <li><strong>Compute and combine.</strong> Launch or schedule expert work only when its inputs
+      are ready, return the outputs, and apply the router's combination weights in the designated
+      stage. “AlltoAll” alone does not specify those MoE semantics.</li>
+    <li><strong>Recycle safely.</strong> Track consumption and credits before reusing slots;
+      balance chunk size against grouped-GEMM efficiency and communication overhead.</li>
+  </ol>
+  <div class="note"><strong>Do not infer an implementation from this pattern.</strong> A system
+    using symmetric memory, GPU-driven communication, or DeepEP does not necessarily use NVSHMEM.
+    These are mechanisms and library choices at different layers.</div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Public source snapshot</th><th scope="col">Documented relationship</th><th scope="col">What to conclude</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/deepseek-ai/DeepEP/blob/9af0e0d0e74f3577af1979c9b9e1ac2cad0104ee/README.md">DeepEP v1.2.1</a></td><td>Documents an NVSHMEM dependency and NVLink/RDMA dispatch-combine paths.</td><td>A concrete historical connection between NVSHMEM and specialized MoE communication.</td></tr>
+        <tr><td><a href="https://github.com/deepseek-ai/DeepEP/blob/091d508330867de3e77c00c2c1afda14bb6e1219/README.md">DeepEP snapshot of 2026-11-27</a></td><td>Documents NCCL GIN for V2 and removal of V1's NVSHMEM backend/dependency in V2.5.</td><td>“DeepEP requires NVSHMEM” is not a timeless statement. Pin the version when tracing its backend.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The transferable lesson is the separation of <strong>MoE semantics → communication
+    schedule → library primitives → hardware path</strong>. The older and newer DeepEP backends
+    show why the same workload can keep its purpose while changing the implementation layer.
+    Their existence does not establish a controlled performance ranking of the libraries.</p>
+
+  <h3>What to check before adopting a custom path</h3>
+  <ul>
+    <li><strong>Topology and transport:</strong> actual peer reachability, NIC locality, enabled
+      transport, and measured effective bandwidth — not just the GPU model name.</li>
+    <li><strong>Correctness:</strong> allocation symmetry, counts/offsets, signal epochs,
+      nonblocking buffer lifetimes, stream dependencies, and deadlock-free progress.</li>
+    <li><strong>End-to-end value:</strong> compare the same payload, precision, topology, and
+      correctness contract against the existing implementation. Include SM/HBM interference,
+      skewed routing, small and large batches, tails, and full layer/step latency.</li>
+  </ul>
+  <div class="xref">
+    Continue with <a href="nccl.html#device-api">NCCL's device-API boundary</a>,
+    <a href="../hardware/gpu-interconnect.html#software">the hardware/software connection</a>,
+    and <a href="moe-parallelism.html#dispatch">MoE dispatch's traffic model</a>.
+    NVSHMEM changes how software addresses and schedules communication, not which physical
+    links exist or how much work the model must perform.
+  </div>
+
+  <h2 id="sources">8 · Sources and evidence limits</h2>
+  <p>Public documentation checked 2026-11-28. NVIDIA's <code>latest</code> documentation can
+    change; verify contracts and transport support against the deployed release. The DeepEP
+    comparisons above use immutable source snapshots. The pipeline plot is a derivation under
+    stated assumptions, not a measured result.</p>
+  <ol>
+    <li id="src-using"><a href="https://docs.nvidia.com/nvshmem/api/latest/using.html">NVIDIA: Using NVSHMEM</a> —
+      PEs, allocation, communication, launch restrictions, and GPU-driven transports.</li>
+    <li id="src-memory"><a href="https://docs.nvidia.com/nvshmem/api/latest/gen/mem-model.html">NVSHMEM memory model</a> —
+      symmetric pointers, atomicity, and visibility.</li>
+    <li id="src-ordering"><a href="https://docs.nvidia.com/nvshmem/api/latest/gen/api/ordering.html">NVSHMEM memory ordering</a> —
+      fence versus quiet, CPU/GPU scope, and issuing-thread synchronization.</li>
+    <li id="src-signal"><a href="https://docs.nvidia.com/nvshmem/api/latest/gen/api/signal.html">NVSHMEM signaling operations</a> —
+      put-with-signal, nonblocking completion, and exactly which payload a signal covers.</li>
+    <li id="src-sync"><a href="https://docs.nvidia.com/nvshmem/api/latest/gen/api/sync.html">NVSHMEM point-to-point synchronization</a> —
+      wait/test ordering at the consumer.</li>
+    <li id="src-nccl"><a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/deviceapi.html">NCCL device-initiated communication</a> —
+      API introduction versions, LSA, GIN, windows, and backend requirements.</li>
+    <li id="src-rdma"><a href="https://docs.nvidia.com/cuda/gpudirect-rdma/index.html">NVIDIA GPUDirect RDMA guide</a> —
+      direct peer-device access to GPU memory and platform constraints.</li>
+  </ol>
+</main>
+<footer>Personal ML notes · NVSHMEM &nbsp;·&nbsp; <a href="../index.html">All notes</a></footer>
+<script>
+(function () {
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  function pipelineTimes(chunks, bandwidth, overhead) {
+    const compute = 80 / chunks;
+    const transfer = overhead + 4000 / (bandwidth * chunks);
+    return {
+      phased: chunks * (compute + transfer),
+      pipelined: compute + transfer + (chunks - 1) * Math.max(compute, transfer)
+    };
+  }
+
+  function drawPlot(canvas, cfg) {
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+    if (!cssW || !cssH) return;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    const mL = 56, mR = 18, mT = 18, mB = 46;
+    const pw = cssW - mL - mR, ph = cssH - mT - mB;
+    const { xMin, xMax, yMin, yMax } = cfg;
+    const X = x => mL + (x - xMin) / (xMax - xMin) * pw;
+    const Y = y => mT + (yMax - y) / (yMax - yMin) * ph;
+    ctx.font = '11px sans-serif';
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = cssVar('--plot-grid');
+    ctx.fillStyle = cssVar('--plot-tick');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    cfg.xTicks.forEach(t => {
+      const px = X(t);
+      ctx.beginPath(); ctx.moveTo(px, mT); ctx.lineTo(px, mT + ph); ctx.stroke();
+      ctx.fillText(String(t), px, mT + ph + 6);
+    });
+    ctx.fillText('Chunks k', mL + pw / 2, cssH - 14);
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    cfg.yTicks.forEach(t => {
+      const py = Y(t);
+      ctx.beginPath(); ctx.moveTo(mL, py); ctx.lineTo(mL + pw, py); ctx.stroke();
+      ctx.fillText(String(t), mL - 8, py);
+    });
+    ctx.save(); ctx.translate(12, mT + ph / 2); ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center'; ctx.fillText('Time (µs)', 0, 0); ctx.restore();
+    ctx.strokeStyle = cssVar('--plot-axis');
+    ctx.lineWidth = 1.25;
+    if (yMin <= 0 && yMax >= 0) { ctx.beginPath(); ctx.moveTo(mL, Y(0)); ctx.lineTo(mL + pw, Y(0)); ctx.stroke(); }
+    if (xMin <= 0 && xMax >= 0) { ctx.beginPath(); ctx.moveTo(X(0), mT); ctx.lineTo(X(0), mT + ph); ctx.stroke(); }
+    ctx.save();
+    ctx.beginPath(); ctx.rect(mL, mT, pw, ph); ctx.clip();
+    ctx.lineJoin = 'round';
+    cfg.series.forEach(s => {
+      ctx.beginPath();
+      ctx.lineWidth = s.width || 2;
+      ctx.strokeStyle = cssVar(s.color);
+      ctx.setLineDash(s.dash || []);
+      for (let i = 0; i <= 260; i++) {
+        const x = xMin + (xMax - xMin) * i / 260;
+        const px = X(x), py = Y(s.fn(x));
+        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  const canvas = document.getElementById('plot-overlap');
+  const bandwidth = document.getElementById('bandwidth');
+  const overhead = document.getElementById('overhead');
+  function render() {
+    const b = Number(bandwidth.value), a = Number(overhead.value);
+    document.getElementById('bandwidth-value').textContent = String(b);
+    document.getElementById('overhead-value').textContent = a.toFixed(1);
+    const yMax = Math.ceil(pipelineTimes(64, b, a).phased / 50) * 50;
+    drawPlot(canvas, {
+      xMin: 1, xMax: 64, yMin: 0, yMax,
+      xTicks: [1, 16, 32, 48, 64],
+      yTicks: Array.from({ length: 5 }, (_, i) => yMax * i / 4),
+      series: [
+        { fn: k => pipelineTimes(k, b, a).phased, color: '--plot-gray', width: 2, dash: [5, 4] },
+        { fn: k => pipelineTimes(k, b, a).pipelined, color: '--plot-violet', width: 2.75 }
+      ]
+    });
+    let best = 1;
+    for (let k = 2; k <= 64; k++) {
+      if (pipelineTimes(k, b, a).pipelined < pipelineTimes(best, b, a).pipelined) best = k;
+    }
+    const times = pipelineTimes(best, b, a);
+    document.getElementById('overlap-readout').textContent =
+      'Best modeled pipeline: ' + best + ' chunks, ' + times.pipelined.toFixed(1) +
+      ' µs; phased at the same chunk count: ' + times.phased.toFixed(1) +
+      ' µs. One-chunk baseline: ' + pipelineTimes(1, b, a).phased.toFixed(1) + ' µs.';
+  }
+  bandwidth.addEventListener('input', render);
+  overhead.addEventListener('input', render);
+  let raf;
+  window.addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); });
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq.addEventListener) mq.addEventListener('change', render);
+  render();
+})();
+</script>
+</body>
+</html>

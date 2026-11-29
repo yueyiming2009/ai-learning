@@ -121,7 +121,9 @@ layout algebra and thread-level Python kernels), cuTile (CUDA 13.1's tile-level 
 Tile IR virtual ISA), the Blackwell kernel model (tcgen05, TMEM, CTA pairs, block-scaled
 NVFP4/MX MMA), and the chunkwise
 linear-attention kernels (FLA) — sharding & collectives
-(NCCL), tensor/pipeline/sequence/MoE parallelism, the ZeRO/FSDP distributed-training ladder, and
+(NCCL), [NVSHMEM](docs/systems/nvshmem.html) (symmetric memory, GPU-side put/get and signals,
+NCCL device APIs, NVLink/RDMA paths, and an interactive overlap model),
+tensor/pipeline/sequence/MoE parallelism, the ZeRO/FSDP distributed-training ladder, and
 the training-framework landscape (the cross-framework comparison and crossover) with per-framework
 deep dives into Megatron-LM (the vertically integrated NVIDIA stack: fusion, overlap, FP8, EP),
 DeepSpeed (the ZeRO ladder, Offload/Infinity, ZeRO++), TorchTitan (the DTensor/DeviceMesh
