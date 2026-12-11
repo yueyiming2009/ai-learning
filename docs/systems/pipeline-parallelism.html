@@ -55,6 +55,16 @@
       --cell-p2p-bg: #fee2e2;
       --cell-p2p-fg: #b91c1c;
       --cell-idle-fg: #94a3b8;
+      --fig-bg: #ffffff;
+      --plot-grid: #eceef1;
+      --plot-axis: #c7cbd1;
+      --plot-tick: #6b7280;
+      --plot-gray: #9ca3af;
+      --plot-violet: #6d28d9;
+      --plot-teal: #0d9488;
+      --plot-amber: #d97706;
+      --plot-rl-band: rgba(245, 158, 11, 0.09);
+      --plot-pre-band: rgba(13, 148, 136, 0.08);
     }
 
     @media (prefers-color-scheme: dark) {
@@ -92,6 +102,16 @@
         --cell-p2p-bg: #2a1214;
         --cell-p2p-fg: #fca5a5;
         --cell-idle-fg: #6b7280;
+        --fig-bg: #14181e;
+        --plot-grid: #232830;
+        --plot-axis: #3a4149;
+        --plot-tick: #9aa1ab;
+        --plot-gray: #6b7280;
+        --plot-violet: #a78bfa;
+        --plot-teal: #2dd4bf;
+        --plot-amber: #fbbf24;
+        --plot-rl-band: rgba(251, 191, 36, 0.10);
+        --plot-pre-band: rgba(45, 212, 191, 0.09);
       }
     }
 
@@ -194,6 +214,75 @@
     .cell-idle { background: var(--code-bg); color: var(--cell-idle-fg); }
     .sched-label { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
 
+    /* ── Figure / interactive plot ─────────────── */
+    .figure {
+      background: var(--fig-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 16px 14px;
+      margin: 1.6em 0;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .figure canvas { width: 100%; height: 300px; display: block; }
+    .plot-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 22px;
+      align-items: center;
+      margin: 0 4px 12px;
+      font-size: 0.85rem;
+      color: var(--ink);
+    }
+    .plot-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+    .plot-ctrl b {
+      font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--accent);
+      min-width: 2ch;
+      text-align: right;
+    }
+    .plot-ctrl input[type="range"] {
+      accent-color: var(--accent);
+      width: 130px;
+      cursor: pointer;
+    }
+    .plot-readout {
+      font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      margin: 0 4px 12px;
+      line-height: 1.5;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      justify-content: center;
+      margin-top: 12px;
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+    .legend-item { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .lg { display: inline-block; width: 22px; height: 3px; border-radius: 2px; background: var(--c); }
+    .lg.dash { background: repeating-linear-gradient(90deg, var(--c, var(--plot-gray)) 0 5px, transparent 5px 9px); }
+    .lg.swatch { width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--border); }
+    .figure-caption { font-size: 0.85rem; color: var(--muted); line-height: 1.6; margin: 14px 4px 2px; }
+
+    /* ── Inline table bar for sweep ────────────── */
+    .bar-cell { display: flex; align-items: center; gap: 10px; }
+    .bar-track { flex: 1; min-width: 90px; height: 10px; background: var(--code-bg); border-radius: 99px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+    .bar-fill.muted { background: var(--muted); opacity: 0.65; }
+    .num { font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
     footer { border-top: 1px solid var(--border); padding: 28px 24px; text-align: center; font-size: 0.82rem; color: var(--muted); }
 
     @media (max-width: 600px) {
@@ -214,7 +303,10 @@
     <a href="#1f1b">1F1B</a>
     <a href="#interleaved">Interleaved</a>
     <a href="#zero-bubble">Zero bubble</a>
-    <a href="#memory">Activation memory</a>
+    <a href="#memory">Memory</a>
+    <a href="#rl-bubble">RL &amp; small batches</a>
+    <a href="#pp-vs-fsdp">PP vs FSDP</a>
+    <a href="#codebase-tax">Codebase tax</a>
     <a href="#choosing">Choosing PP</a>
     <a href="#summary">Summary</a>
   </div>
@@ -224,7 +316,7 @@
 <div class="hero">
   <span class="hero-pill">Systems · Parallelism</span>
   <h1>Pipeline Parallelism — Stages, Schedules, and the Bubble</h1>
-  <p>When the model overflows one NVLink node, split it vertically across nodes. This page derives the three schedules — GPipe, 1F1B, and interleaved 1F1B — through their bubble and memory formulas, and shows when PP is the right axis to reach for.</p>
+  <p>Split the model by depth across nodes: GPipe, 1F1B, interleaved, and zero-bubble schedules — plus where PP breaks down on small RL batches, how structural bubbles compare to overlap-bound FSDP/eFSDP, and PP's codebase typing tax.</p>
 </div>
 
 <div class="page-wrap">
@@ -553,13 +645,373 @@
     selective recomputation to keep each stage's activation memory within the HBM budget without the full 33% overhead.
   </p>
 
-  <!-- ════════════════════════ CHOOSING ════════════════════════ -->
-  <h2 id="choosing">7 · Choosing the PP degree</h2>
+  <!-- ════════════════════════ RL & SMALL BATCHES ════════════════════════ -->
+  <h2 id="rl-bubble">7 · Small &amp; dynamic RL batches — where the bubble breaks down</h2>
   <p>
-    The central rule: <strong>use PP when TP at maximum node-width still doesn't fit the model in memory.</strong>
-    Beyond that, the key variables are:
+    Every schedule derivation above assumes pretraining conditions: a huge, fixed-shape global batch that you
+    can slice into dozens of uniform micro-batches (\(m \gg PP\)). Modern post-training and RL violate both
+    assumptions. An RL step often carries only a handful of micro-batches — and their sequence lengths change
+    every step as rollout lengths fluctuate.
+  </p>
+  <p>
+    Plugging small \(m\) straight into the ideal 1F1B bubble fraction \(\frac{PP - 1}{m + PP - 1}\) for a modest
+    \(PP = 4\) pipeline shows how steeply utilization collapses once \(m\) drops into single digits:
   </p>
 
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="ctr">Micro-batches \(m\)</th>
+          <th class="ctr">1</th>
+          <th class="ctr">2</th>
+          <th class="ctr">4</th>
+          <th class="ctr">8</th>
+          <th class="ctr">16</th>
+          <th class="ctr">32</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1F1B bubble (\(PP = 4\))</strong></td>
+          <td class="ctr num"><strong>75%</strong></td>
+          <td class="ctr num"><strong>60%</strong></td>
+          <td class="ctr num"><strong>43%</strong></td>
+          <td class="ctr num"><strong>27%</strong></td>
+          <td class="ctr num">16%</td>
+          <td class="ctr num">9%</td>
+        </tr>
+        <tr>
+          <td><strong>Exact fraction \(\frac{3}{m+3}\)</strong></td>
+          <td class="ctr num">\(3/4\)</td>
+          <td class="ctr num">\(3/5\)</td>
+          <td class="ctr num">\(3/7\)</td>
+          <td class="ctr num">\(3/11\)</td>
+          <td class="ctr num">\(3/19\)</td>
+          <td class="ctr num">\(3/35\)</td>
+        </tr>
+        <tr>
+          <td><strong>Typical regime</strong></td>
+          <td class="ctr" colspan="4">Small / dynamic RL &amp; long-context SFT steps</td>
+          <td class="ctr" colspan="2">Large-batch pretraining (\(m \ge 4 \cdot PP\))</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="figure">
+    <div class="plot-controls">
+      <label class="plot-ctrl" for="ctrl-pp">Pipeline stages <code>PP</code>
+        <input id="ctrl-pp" type="range" min="2" max="16" step="1" value="4">
+        <b id="val-pp">4</b>
+      </label>
+      <label class="plot-ctrl" for="ctrl-v">Virtual stages <code>v</code>
+        <input id="ctrl-v" type="range" min="1" max="4" step="1" value="2">
+        <b id="val-v">2</b>
+      </label>
+    </div>
+    <div class="plot-readout" id="bubble-readout" aria-live="polite"></div>
+    <canvas id="plot-bubble" aria-label="Interactive plot of 1F1B and interleaved 1F1B pipeline bubble fraction versus microbatch count m on a log2 scale"></canvas>
+    <div class="legend">
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-violet)"></span> 1F1B: \((PP-1)/(m+PP-1)\)</span>
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-teal)"></span> <span id="legend-interleaved">Interleaved 1F1B (v = 2)</span></span>
+      <span class="legend-item"><span class="lg dash" style="--c:var(--plot-gray)"></span> 10% bubble target</span>
+      <span class="legend-item"><span class="lg swatch" style="background:var(--plot-rl-band)"></span> Small-batch RL (\(m \le 8\))</span>
+      <span class="legend-item"><span class="lg swatch" style="background:var(--plot-pre-band)"></span> Pretraining target (\(m \ge 4 \cdot PP\))</span>
+    </div>
+    <p class="figure-caption">
+      <strong>Bubble fraction explodes in the small-microbatch regime.</strong> Both curves drop monotonically
+      with micro-batch count \(m\) (log\(_2\) axis), but at \(PP = 4\) an RL step with \(m \in \{1, 2, 4\}\)
+      spends 43–75% of wall time in warm-up and drain idle slots. Interleaved 1F1B (teal) divides the ideal
+      bubble by \(v\) once \(m \ge PP\) (solid segment), at the cost of extra P2P sends and higher activation
+      memory; below \(m = PP\) (dashed segment), a single virtual pass cannot fill all stages, so the
+      \(1/v\) reduction does not hold in practice.
+    </p>
+  </div>
+
+  <h3>The <code>Model × Hardware × Dataset</code> tuning coupling</h3>
+  <p>
+    Even when you can tune around the bubble for one workload, PP couples three things that otherwise evolve
+    independently — forcing a re-tune whenever any of them shifts:
+  </p>
+  <ul>
+    <li><strong>Micro-batch count vs. GEMM size:</strong> driving \(m\) up shrinks the bubble, but at a fixed
+      global token budget it cuts tokens per micro-batch, shrinking GEMM shapes until Tensor Cores drop off the
+      compute roofline (and pushing per-step kernel launch and P2P overhead up).</li>
+    <li><strong>Uneven head and tail stages:</strong> stage 0 carries the token embedding table and the final
+      stage carries the final norm, vocabulary-sized LM head, and cross-entropy loss. Equal layer counts per
+      stage leave the first and last stages heavier in both memory and time, creating a straggler that stalls
+      every middle stage unless you hand-tune asymmetric layer splits.</li>
+    <li><strong>Dynamic sequence-length mix:</strong> when document lengths range from hundreds of tokens to
+      1M tokens — or change every RL step — attention FLOPs and activation memory per micro-batch fluctuate,
+      invalidating a static <code>(PP, v, m, layers/stage)</code> layout tuned on uniform pretraining rows.</li>
+  </ul>
+
+  <h3>Empirical sweep: Megatron GLM-5.2 on 256 GB200</h3>
+  <p>
+    In his AgentSys talk on Perplexity's minimalist trainer Lotus
+    (<a href="https://www.youtube.com/watch?v=HEF5Lo88FxI" target="_blank" rel="noopener noreferrer">talk</a>,
+    <a href="https://lotus-agentsys-2026-11-17.pplx.app" target="_blank" rel="noopener noreferrer">slides</a>;
+    talk-reported measurements — Lotus's code is not yet open-sourced), Lequn Chen reported a Megatron-LM
+    parallelism sweep on <strong>GLM-5.2</strong> across <strong>256 GB200</strong> GPUs. Adding pipeline
+    stages degraded per-GPU throughput monotonically relative to pure FSDP without PP:
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Configuration (Megatron-LM, talk-reported)</th>
+          <th class="ctr">tok/s/GPU</th>
+          <th>Relative throughput</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong><code>PP1 / CP16</code></strong> (FSDP, no PP — best)</td>
+          <td class="ctr num"><strong>904</strong></td>
+          <td><div class="bar-cell"><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="num">1.00×</span></div></td>
+        </tr>
+        <tr>
+          <td><code>PP2 / CP16</code></td>
+          <td class="ctr num">744</td>
+          <td><div class="bar-cell"><div class="bar-track"><div class="bar-fill muted" style="width:82.3%"></div></div><span class="num">0.82×</span></div></td>
+        </tr>
+        <tr>
+          <td><code>PP4 / CP16</code></td>
+          <td class="ctr num">661</td>
+          <td><div class="bar-cell"><div class="bar-track"><div class="bar-fill muted" style="width:73.1%"></div></div><span class="num">0.73×</span></div></td>
+        </tr>
+        <tr>
+          <td><code>PP4 / CP32</code></td>
+          <td class="ctr num">535</td>
+          <td><div class="bar-cell"><div class="bar-track"><div class="bar-fill muted" style="width:59.2%"></div></div><span class="num">0.59×</span></div></td>
+        </tr>
+        <tr>
+          <td><code>PP8 / CP32</code></td>
+          <td class="ctr num">489</td>
+          <td><div class="bar-cell"><div class="bar-track"><div class="bar-fill muted" style="width:54.1%"></div></div><span class="num">0.54×</span></div></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ════════════════════════ PP VS FSDP / eFSDP ════════════════════════ -->
+  <h2 id="pp-vs-fsdp">8 · Structural PP bubbles vs. overlap-bound FSDP / eFSDP</h2>
+  <p>
+    Why did <code>PP1</code> beat <code>PP2–PP8</code> above? Because PP and FSDP pay for cross-domain
+    sharding in fundamentally different ways — and only one of them can disappear behind compute.
+  </p>
+
+  <div class="compare">
+    <div class="compare-label">Where idle time comes from</div>
+    <div class="compare-grid">
+      <div>
+        <div class="compare-col-label">Pipeline parallelism — structural bubble</div>
+        <p style="margin:.3em 0; font-size:.92rem">
+          Idle slots are baked into the <em>stage dependency graph</em>: stage \(p\) cannot run forward until
+          stage \(p-1\) finishes, nor backward until stage \(p+1\) finishes. Interleaving and zero-bubble
+          schedules shrink or repack the gap, but cannot erase it when \(m\) is small — and pay extra P2P
+          boundary hops or longer activation lifetimes to try.
+        </p>
+      </div>
+      <div>
+        <div class="compare-col-label">FSDP / eFSDP — overlap-bound communication</div>
+        <p style="margin:.3em 0; font-size:.92rem">
+          Every rank runs every layer (<code>PP = 1</code>) with no warm-up or drain bubble. Layer \(\ell+1\)'s
+          weight All-Gather prefetches on a separate stream while layer \(\ell\) computes, and gradient
+          Reduce-Scatters overlap behind the previous layer's backward (see
+          <a href="torch-distributed.html#fsdp">Data Parallelism · FSDP</a>). Once compute time exceeds
+          transfer time, communication cost drops to zero.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Why NVL72 + MoE shifts the crossover</h3>
+  <p>
+    On an 8-GPU Hopper node, NVLink ended at 8 GPUs, so multi-node models had to cross a much slower network.
+    On a 72-GPU <a href="../hardware/gpu-generations.html#nvl72">GB200 / GB300 NVL72</a> rack, the entire rack
+    is one 1.8 TB/s/GPU NVLink domain (up to ~13.4 TB HBM). A 1T-parameter model at 18 bytes/parameter
+    (FP32 master weight, Adam \(m+v\), FP32 gradient, BF16 weight) still needs ~18 TB before activations, so
+    state must span multiple racks — but in a frontier MoE model where ~98% of weights live in experts
+    (<a href="moe-parallelism.html#efsdp">MoE Parallelism · eFSDP</a>), you do not need to split layers by depth to cross
+    the rack boundary.
+  </p>
+  <p>
+    Lotus's cross-rack layout keeps latency-sensitive <strong>EP</strong> (expert token AlltoAll) and
+    <strong>CP</strong> (<a href="sequence-parallelism.html#all-gather-kv">Sequence / Context Parallelism</a>) inside each
+    NVL72 rack, and shards each expert across the matching GPU slot in every rack using
+    <strong>expert FSDP (<code>eFSDP</code>)</strong> over RDMA (while the ~2% dense parameters use standard
+    FSDP). Before an expert layer computes, <code>eFSDP</code> All-Gathers the full expert into each rack so
+    local EP dispatch and grouped-GEMM compute stay entirely on NVLink.
+  </p>
+
+  <div class="step">
+    <div class="step-label">Talk-reported overlap threshold: NVL72 vs. NVL8</div>
+    <p style="margin:0 0 0.5em; font-size:.93rem">
+      In Lotus's talk-reported 4-rack calculation, each layer moves ~1.2 GB per rank over RDMA (two ~300 MB
+      BF16 weight All-Gathers + one ~600 MB FP32 gradient Reduce-Scatter), taking ~27 ms at 45 GB/s — hidden
+      once each GPU processes <strong>~4K–5K tokens/GPU</strong> per micro-batch (specifically ~4.0K tokens/GPU
+      on two-rack GB200 NVL72 for GLM-5.2 at 256K context, ~5K in the 4-rack 1T-class estimate, and ~0.9K
+      inside a single GB200 rack). With a 1M-token sequence across <code>CP = 64</code>, each GPU holds
+      16,384 tokens — well above the overlap floor.
+    </p>
+    <p style="margin:0; font-size:.93rem">
+      On <strong>128-GPU B200 NVL8</strong>, where the NVLink domain is only 8 GPUs wide and both cross-node
+      FSDP and inter-node CP contend for InfiniBand, the talk-reported floor rises to
+      <strong>\(\ge\) 32K tokens/GPU</strong> per micro-batch. Below that floor, FSDP transfers spill onto the
+      critical path and lose their overlap advantage.
+    </p>
+  </div>
+
+  <!-- ════════════════════════ CODEBASE & TYPING TAX ════════════════════════ -->
+  <h2 id="codebase-tax">9 · The codebase &amp; static-typing tax of PP</h2>
+  <p>
+    Throughput aside, PP carries a software-engineering cost that TP, CP, and EP do not. Those three axes
+    operate <em>inside</em> layers via tensor layouts (<code>DTensor</code> placements) or intra-layer
+    collectives; from the training loop's point of view, the model is still one typed <code>nn.Module</code>
+    running <code>forward(batch) -&gt; loss</code> on every rank.
+  </p>
+  <p>
+    Pipeline parallelism breaks that abstraction at the outermost boundary (see
+    <a href="torchtitan.html#pp">TorchTitan §5</a>). Cutting a single <code>Decoder</code> by depth across
+    ranks changes the object shape everywhere outside the model:
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Single-stage model (no PP)</th>
+          <th>Pipeline-split model (PP)</th>
+          <th>Consequence</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Decoder</code> (one module)</td>
+          <td><code>model_parts: list[nn.Module]</code></td>
+          <td>Trainer, validator, optimizer/LR, metrics, and checkpointing must loop over stages and branch on first/last stage.</td>
+        </tr>
+        <tr>
+          <td><code>tok_embeddings: nn.Module</code>, <code>norm</code>, <code>lm_head</code></td>
+          <td><code>nn.Module | None</code></td>
+          <td>Every stage's <code>forward</code> guards optional boundary modules (e.g. <code>if self.tok_embeddings is not None</code>).</td>
+        </tr>
+        <tr>
+          <td>Declared module fields</td>
+          <td>Dynamic <code>setattr(model, name, None)</code></td>
+          <td>Stage pruning mutates attributes at runtime (verified in TorchTitan's <code>split_module</code> in <code>pipeline_parallel.py</code>).</td>
+        </tr>
+        <tr>
+          <td>Checked module interface</td>
+          <td><code>cast(...)</code> escapes</td>
+          <td>Call sites narrow types manually, bypassing static checks on stage I/O and submodule types.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    In public <a href="https://github.com/pytorch/torchtitan" target="_blank" rel="noopener noreferrer">TorchTitan</a>,
+    <code>split_module</code> in <code>torchtitan/distributed/pipeline_parallel.py</code> deep-copies the full
+    model skeleton and prunes unowned children via <code>setattr(model, module_name, None)</code>, producing
+    <code>model_parts: list[BaseModel]</code> that threads through the engine, validator, optimizer, metrics,
+    and checkpointing — while <code>Decoder.forward</code> guards <code>self.tok_embeddings</code>,
+    <code>self.norm</code>, and <code>self.lm_head</code> against <code>None</code>.
+  </p>
+  <p>
+    Lequn Chen's AgentSys talk/slides reported a line-count audit of how often each parallelism axis leaks into
+    TorchTitan's five core non-model components:
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Axis</th>
+          <th class="ctr">Lines referencing axis (talk-reported)</th>
+          <th>Component breakdown</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>PP</strong></td>
+          <td class="ctr num"><strong>166</strong></td>
+          <td>trainer <strong>66</strong> · validator <strong>43</strong> · optimizer + LR <strong>27</strong> · metrics <strong>19</strong> · checkpoint <strong>11</strong></td>
+        </tr>
+        <tr>
+          <td>CP</td>
+          <td class="ctr num">3</td>
+          <td>Mostly localized to attention / data batching</td>
+        </tr>
+        <tr>
+          <td>TP</td>
+          <td class="ctr num">1</td>
+          <td>Declarative <code>DTensor</code> plan inside the model</td>
+        </tr>
+        <tr>
+          <td>EP</td>
+          <td class="ctr num">0</td>
+          <td>Contained in MoE routing + <code>DTensor</code> placements</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note">
+    <strong>Verification latency:</strong> On a single typed model, an interface mistake (a renamed field,
+    mismatched stage input/output, or unhandled module variant) is caught in seconds by a static type checker
+    before allocating any GPUs. Once PP splits the model into <code>model_parts[]</code> with optional
+    submodules and <code>cast(...)</code>, those same bugs pass static checks and only surface during a
+    multi-GPU PP run — multiplying verification cost for both engineers and coding agents.
+  </div>
+
+  <!-- ════════════════════════ CHOOSING ════════════════════════ -->
+  <h2 id="choosing">10 · Choosing PP — and when to skip it</h2>
+  <p>
+    Historically, the rule of thumb was simple: use PP whenever node-local TP cannot fit the model. With
+    rack-scale NVLink (<a href="../hardware/gpu-generations.html#nvl72">NVL72</a>) and cross-rack FSDP /
+    <code>eFSDP</code>, the choice is now a balanced tradeoff between <strong>structural bubbles</strong>,
+    <strong>overlap floors</strong>, and <strong>codebase complexity</strong>.
+  </p>
+
+  <div class="compare">
+    <div class="compare-label">Decision guide — PP vs. FSDP / eFSDP without PP</div>
+    <div class="compare-grid">
+      <div>
+        <div class="compare-col-label">When PP still wins</div>
+        <ul style="margin:.3em 0; padding-left:1.2em; font-size:.92rem">
+          <li><strong>Huge-batch dense pretraining</strong> where global batch easily supplies \(m \gg PP\)
+            (\(m \ge 4 \cdot PP\)), keeping the bubble below ~5–10% (or near zero with interleaved /
+            zero-bubble schedules).</li>
+          <li><strong>Thin inter-node networks</strong> (narrow 8-GPU NVLink domains + slower IB/Ethernet),
+            where All-Gathering full weights across nodes via FSDP saturates the fabric while PP sends only
+            one \([B_\mu, T, D]\) boundary tensor.</li>
+          <li><strong>Below the FSDP overlap floor:</strong> when per-GPU tokens per micro-batch cannot reach
+            the compute-to-communication threshold (e.g. \(&lt;\) 32K tokens/GPU on 128-GPU NVL8), exposing
+            FSDP weight transfers on the critical path.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="compare-col-label">When FSDP / eFSDP (no PP) wins</div>
+        <ul style="margin:.3em 0; padding-left:1.2em; font-size:.92rem">
+          <li><strong>NVL72-class domains:</strong> EP and CP fit inside the rack on NVLink, and cross-rack
+            <code>eFSDP</code> overlaps cleanly once tokens/GPU clears ~4K–5K.</li>
+          <li><strong>Expert-heavy MoE models</strong> (<a href="moe-parallelism.html#efsdp-overlap">MoE Parallelism · eFSDP overlap</a>),
+            where ~98% of weights live in experts and shard cleanly via <code>EP + eFSDP</code>.</li>
+          <li><strong>Small / variable-length RL &amp; post-training batches,</strong> where small \(m\) turns
+            PP's structural bubble into a 27–75% throughput tax.</li>
+          <li><strong>Fast-evolving architectures</strong> (hybrid linear/sparse/Mamba mixers) and
+            agent-assisted workflows, where keeping one statically typed model avoids PP's
+            <code>model_parts</code> tax and cuts bring-up/verification cost.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <h3>Key variables when you do deploy PP</h3>
   <div class="table-wrap">
     <table>
       <thead><tr><th>Variable</th><th>Effect on PP choice</th></tr></thead>
@@ -574,7 +1026,7 @@
         </tr>
         <tr>
           <td><strong>Layer count \(L\)</strong></td>
-          <td>Each stage needs \(L/PP\) layers. At small \(PP\) each stage has many layers (good: more compute per step, amortizes P2P). At large \(PP\) stages get thin — inter-node P2P becomes the bottleneck.</td>
+          <td>Each stage needs \(L/PP\) layers (adjusted for heavier head/tail embedding and LM-head stages). At small \(PP\) each stage has many layers (good: more compute per step, amortizes P2P). At large \(PP\) stages get thin — inter-node P2P becomes the bottleneck.</td>
         </tr>
         <tr>
           <td><strong>Inter-node bandwidth</strong></td>
@@ -585,18 +1037,18 @@
   </div>
 
   <div class="result">
-    <div class="result-label">Typical frontier configuration</div>
-    TP=8 (one node), PP=4–16 (across nodes), DP fills remaining GPUs, \(m \approx 4 \times PP\), interleaved 1F1B with \(v = 2\).
+    <div class="result-label">Typical dense pretraining PP configuration (8-GPU NVLink nodes)</div>
+    TP=8 (one node), PP=4–16 (across nodes), DP fills remaining GPUs, \(m \approx 4 \times PP\), interleaved 1F1B with \(v = 2\) (or zero-bubble when dropping TP).
   </div>
 
   <p>
     At very large scale (e.g., \(PP = 16,\ DP = 64\)), minimizing the bubble requires large \(m\), which means
-    large global batch sizes. This is why frontier training runs use batch sizes in the millions of tokens per
-    step — not only for statistical efficiency but to keep the pipeline full.
+    large global batch sizes. This is why frontier dense pretraining runs use batch sizes in the millions of
+    tokens per step — not only for statistical efficiency but to keep the pipeline full.
   </p>
 
   <!-- ════════════════════════ SUMMARY ════════════════════════ -->
-  <h2 id="summary">8 · Summary</h2>
+  <h2 id="summary">11 · Summary</h2>
   <div class="summary-grid">
     <div class="summary-card">
       <div class="summary-card-label">The cut</div>
@@ -612,7 +1064,7 @@
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Interleaved 1F1B</div>
-      <p>Virtual stages: \(v\) non-contiguous layer chunks per device. Bubble shrinks to \(\frac{1}{v}(PP-1)/(m+PP-1)\) at the cost of \(v\) extra P2P sends per step.</p>
+      <p>Virtual stages: \(v\) non-contiguous layer chunks per device. Ideal bubble shrinks to \(\frac{1}{v}(PP-1)/(m+PP-1)\) for \(m \ge PP\), at the cost of \(v\) extra P2P sends per step.</p>
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Zero bubble</div>
@@ -623,16 +1075,35 @@
       <p>Stage boundary activations: \(2 B_\mu T D\) bytes each, \(v \times PP\) in flight. Within-stage activations dominate; use gradient checkpointing to trade ~33% compute for memory.</p>
     </div>
     <div class="summary-card">
+      <div class="summary-card-label">Small / RL batches</div>
+      <p>At \(PP = 4\), small \(m \in \{1, 2, 4, 8\}\) suffers 75%, 60%, 43%, 27% structural bubbles, while coupling model, hardware, and sequence-length tuning.</p>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-label">PP vs. FSDP / eFSDP</div>
+      <p>PP bubbles live in the stage dependency graph; FSDP/<code>eFSDP</code> transfers are overlap-bound and disappear once tokens/GPU exceeds the hardware floor (~4K–5K on 2-rack GB200 NVL72 vs. \(\ge\)32K on 128-GPU B200 NVL8).</p>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-label">Codebase &amp; typing tax</div>
+      <p>Splitting a <code>Decoder</code> into <code>model_parts</code> with optional stages and <code>cast(...)</code> leaks PP across trainer, validator, optimizer, metrics, and checkpoints — pushing static type errors to multi-GPU runtime.</p>
+    </div>
+    <div class="summary-card">
       <div class="summary-card-label">The rule</div>
-      <p>Use PP when model exceeds one-node TP capacity. Keep \(m \ge 4 \times PP\) to hold the bubble below ~20%. Use \(v = 2\) virtual stages unless P2P is the bottleneck.</p>
+      <p>Keep PP for huge-batch dense pretraining over thin fabrics (\(m \ge 4 \cdot PP\)) or below FSDP's overlap floor. Prefer FSDP / <code>eFSDP</code> without PP on NVL72 racks, MoE models, and small/dynamic RL batches.</p>
     </div>
   </div>
 
+  <h3>Sources &amp; references</h3>
+  <ul>
+    <li>Lequn Chen (Perplexity), <em>Engineering a Minimalist LLM Trainer with Coding Agents</em> (AgentSys, Nov 2026) — <a href="https://www.youtube.com/watch?v=HEF5Lo88FxI" target="_blank" rel="noopener noreferrer">video</a> and <a href="https://lotus-agentsys-2026-11-17.pplx.app" target="_blank" rel="noopener noreferrer">slides</a>. Source of the talk-reported Megatron GLM-5.2 256-GB200 sweep, <code>eFSDP</code> overlap thresholds, and TorchTitan PP reference-count breakdown (Lotus code not yet open-sourced).</li>
+    <li><a href="https://github.com/pytorch/torchtitan" target="_blank" rel="noopener noreferrer">PyTorch TorchTitan</a> (<code>torchtitan/distributed/pipeline_parallel.py</code> and <code>torchtitan/models/common/decoder.py</code>) — public reference for <code>split_module</code>, <code>setattr(..., None)</code> pruning, and <code>model_parts</code> propagation (see also <a href="torchtitan.html#pp">TorchTitan §5</a>).</li>
+    <li>Related notes on this site: <a href="torch-distributed.html#fsdp">Data Parallelism · FSDP</a>, <a href="sequence-parallelism.html">Sequence Parallelism</a>, <a href="moe-parallelism.html">MoE Parallelism</a>, and <a href="../hardware/gpu-generations.html#nvl72">GPU Generations · NVL72</a>.</li>
+  </ul>
+
   <div class="xref">
     Up next: <a href="sequence-parallelism.html">Sequence Parallelism →</a> — when sequence length rather
-    than model depth is the memory bottleneck, and how Megatron-SP, ring attention, and Ulysses each shard
-    the token axis. After that: <a href="moe-parallelism.html">MoE Parallelism →</a> adds expert parallelism
-    and the AlltoAll dispatch cost model on top of these foundations.
+    than model depth is the memory bottleneck: Megatron-SP, ring attention, Ulysses, All-Gather KV,
+    2D NVL8 CP, and state-passing KCP. After that: <a href="moe-parallelism.html">MoE Parallelism →</a>
+    adds expert parallelism, cross-rack <code>eFSDP</code>, and the AlltoAll dispatch cost model.
   </div>
 
 </div>
@@ -643,6 +1114,229 @@
   &nbsp;·&nbsp; <a href="sequence-parallelism.html" style="color:inherit">Sequence Parallelism →</a>
   &nbsp;·&nbsp; <a href="../index.html" style="color:inherit">All notes</a>
 </footer>
+
+<script>
+(function () {
+  const canvas = document.getElementById('plot-bubble');
+  const ppInput = document.getElementById('ctrl-pp');
+  const vInput = document.getElementById('ctrl-v');
+  const ppOut = document.getElementById('val-pp');
+  const vOut = document.getElementById('val-v');
+  const readout = document.getElementById('bubble-readout');
+  const interLegend = document.getElementById('legend-interleaved');
+  if (!canvas || !ppInput || !vInput) return;
+
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const bubble1F1B = (pp, m) => 100 * (pp - 1) / (m + pp - 1);
+  const bubbleInter = (pp, v, m) => bubble1F1B(pp, m) / v;
+
+  const mTicks = [1, 2, 4, 8, 16, 32, 64];
+  const yTicks = [0, 20, 40, 60, 80, 100];
+
+  function drawPlot(el, cfg) {
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = el.clientWidth, cssH = el.clientHeight;
+    if (!cssW || !cssH) return;
+    el.width = Math.round(cssW * dpr);
+    el.height = Math.round(cssH * dpr);
+    const ctx = el.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const mL = 46, mR = 16, mT = 28, mB = 38;
+    const pw = cssW - mL - mR, ph = cssH - mT - mB;
+    const { xMin, xMax, yMin, yMax } = cfg;
+    const X = u => mL + (u - xMin) / (xMax - xMin) * pw;
+    const Y = y => mT + (yMax - y) / (yMax - yMin) * ph;
+
+    // shaded regime bands (clipped to plot area)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(mL, mT, pw, ph); ctx.clip();
+    (cfg.bands || []).forEach(b => {
+      const x0 = Math.max(mL, X(b.u0));
+      const x1 = Math.min(mL + pw, X(b.u1));
+      if (x1 > x0) {
+        ctx.fillStyle = cssVar(b.color);
+        ctx.fillRect(x0, mT, x1 - x0, ph);
+      }
+    });
+    ctx.restore();
+
+    // band header labels in dedicated top margin (never collide with curves)
+    ctx.font = '600 10.5px Inter, sans-serif';
+    ctx.textBaseline = 'middle';
+    (cfg.bands || []).forEach(b => {
+      const x0 = Math.max(mL, X(b.u0));
+      const x1 = Math.min(mL + pw, X(b.u1));
+      if (x1 - x0 >= 70) {
+        ctx.fillStyle = cssVar(b.labelColor);
+        ctx.textAlign = 'center';
+        ctx.fillText(b.label, (x0 + x1) / 2, mT / 2);
+      }
+    });
+
+    // gridlines + tick labels
+    ctx.font = '11px Inter, sans-serif';
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = cssVar('--plot-grid');
+    ctx.fillStyle = cssVar('--plot-tick');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    cfg.xTicks.forEach(t => {
+      const px = X(t.u);
+      ctx.beginPath(); ctx.moveTo(px, mT); ctx.lineTo(px, mT + ph); ctx.stroke();
+      ctx.fillText(t.label, px, mT + ph + 6);
+    });
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    cfg.yTicks.forEach(t => {
+      const py = Y(t);
+      ctx.beginPath(); ctx.moveTo(mL, py); ctx.lineTo(mL + pw, py); ctx.stroke();
+      ctx.fillText(t + '%', mL - 8, py);
+    });
+
+    // axis border lines
+    ctx.strokeStyle = cssVar('--plot-axis');
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(mL, mT); ctx.lineTo(mL, mT + ph); ctx.lineTo(mL + pw, mT + ph);
+    ctx.stroke();
+
+    // x-axis caption
+    ctx.fillStyle = cssVar('--plot-tick');
+    ctx.font = '11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('micro-batches m  (log\u2082 scale)', mL + pw / 2, cssH - 2);
+
+    // curves (clipped to plot area)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(mL, mT, pw, ph); ctx.clip();
+    ctx.lineJoin = 'round';
+    cfg.series.forEach(s => {
+      const uStart = s.uStart !== undefined ? s.uStart : xMin;
+      const uEnd = s.uEnd !== undefined ? s.uEnd : xMax;
+      if (uEnd <= uStart) return;
+      ctx.beginPath();
+      ctx.lineWidth = s.width || 2;
+      ctx.strokeStyle = cssVar(s.color);
+      ctx.setLineDash(s.dash || []);
+      const N = 260;
+      for (let i = 0; i <= N; i++) {
+        const u = uStart + (uEnd - uStart) * i / N;
+        const px = X(u), py = Y(s.fn(u));
+        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // discrete markers on 1F1B curve at power-of-two micro-batch counts (unclipped so edge dots/labels stay crisp)
+    (cfg.markers || []).forEach(pt => {
+      const px = X(pt.u), py = Y(pt.y);
+      ctx.beginPath();
+      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = cssVar(pt.color);
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = cssVar('--fig-bg');
+      ctx.stroke();
+      if (pt.label) {
+        ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = cssVar(pt.color);
+        ctx.textAlign = pt.align || 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(pt.label, px + (pt.dx || 0), py - 6);
+      }
+    });
+  }
+
+  function render() {
+    const pp = parseInt(ppInput.value, 10);
+    const v = parseInt(vInput.value, 10);
+    ppOut.textContent = String(pp);
+    vOut.textContent = String(v);
+    if (interLegend) {
+      interLegend.textContent = v === 1
+        ? 'Interleaved 1F1B (v = 1, equals 1F1B)'
+        : 'Interleaved 1F1B (v = ' + v + '; dashed for m < PP)';
+    }
+
+    const uMin = 0, uMax = 6; // m in [1, 64]
+    const uPP = Math.log2(pp);
+    const uTarget = Math.min(uMax, Math.log2(4 * pp));
+
+    const series = [
+      { fn: () => 10, color: '--plot-gray', width: 1.5, dash: [5, 4] },
+      { fn: u => bubble1F1B(pp, Math.pow(2, u)), color: '--plot-violet', width: 2.75 }
+    ];
+    if (v > 1) {
+      if (uPP > uMin) {
+        series.push({
+          fn: u => bubbleInter(pp, v, Math.pow(2, u)),
+          color: '--plot-teal', width: 2, dash: [4, 4],
+          uStart: uMin, uEnd: Math.min(uPP, uMax)
+        });
+      }
+      series.push({
+        fn: u => bubbleInter(pp, v, Math.pow(2, u)),
+        color: '--plot-teal', width: 2.5,
+        uStart: Math.min(uPP, uMax), uEnd: uMax
+      });
+    }
+
+    const markers = mTicks.map((m, idx) => {
+      const y = bubble1F1B(pp, m);
+      return {
+        u: Math.log2(m),
+        y: y,
+        color: '--plot-violet',
+        label: Math.round(y) + '%',
+        align: idx === 0 ? 'left' : (idx === mTicks.length - 1 ? 'right' : 'center'),
+        dx: idx === 0 ? 3 : (idx === mTicks.length - 1 ? -3 : 0)
+      };
+    });
+
+    const bands = [
+      { u0: 0, u1: 3, color: '--plot-rl-band', labelColor: '--plot-amber', label: 'Small-batch RL (m \u2264 8)' }
+    ];
+    if (uTarget < uMax) {
+      bands.push({
+        u0: uTarget, u1: uMax,
+        color: '--plot-pre-band', labelColor: '--plot-teal',
+        label: 'Pretraining (m \u2265 ' + (4 * pp) + ')'
+      });
+    }
+
+    drawPlot(canvas, {
+      xMin: uMin, xMax: uMax, yMin: 0, yMax: 100,
+      xTicks: mTicks.map(m => ({ u: Math.log2(m), label: String(m) })),
+      yTicks: yTicks,
+      bands: bands,
+      series: series,
+      markers: markers
+    });
+
+    if (readout) {
+      const pairs = [1, 2, 4, 8, 16, 32].map(m => 'm=' + m + ': ' + Math.round(bubble1F1B(pp, m)) + '%');
+      const interAtTarget = v > 1
+        ? '  |  interleaved (v=' + v + ') at m=' + Math.min(64, 4 * pp) + ': ' + Math.round(bubbleInter(pp, v, Math.min(64, 4 * pp))) + '%'
+        : '';
+      readout.textContent = '1F1B (PP=' + pp + ') \u2192 ' + pairs.join(' \u00b7 ') + interAtTarget;
+    }
+  }
+
+  ppInput.addEventListener('input', render);
+  vInput.addEventListener('input', render);
+  render();
+
+  let raf;
+  window.addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); });
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq.addEventListener) mq.addEventListener('change', render);
+})();
+</script>
 
 </body>
 </html>
