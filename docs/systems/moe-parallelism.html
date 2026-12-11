@@ -47,6 +47,17 @@
       --compare-fg: #2563eb;
       --teal-border: #99f6e4;
       --nav-bg: rgba(255,255,255,0.92);
+      --fig-bg: #ffffff;
+      --plot-grid: #eceef1;
+      --plot-axis: #c7cbd1;
+      --plot-tick: #6b7280;
+      --plot-gray: #9ca3af;
+      --plot-teal: #0d9488;
+      --plot-teal-lt: #0891b2;
+      --plot-violet: #6d28d9;
+      --plot-amber: #d97706;
+      --plot-red: #dc2626;
+      --svg-shard-empty: #f1f5f9;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -76,6 +87,17 @@
         --compare-fg: #60a5fa;
         --teal-border: #134e4a;
         --nav-bg: rgba(15,17,21,0.9);
+        --fig-bg: #14181e;
+        --plot-grid: #232830;
+        --plot-axis: #3a4149;
+        --plot-tick: #9aa1ab;
+        --plot-gray: #6b7280;
+        --plot-teal: #2dd4bf;
+        --plot-teal-lt: #38bdf8;
+        --plot-violet: #a78bfa;
+        --plot-amber: #fbbf24;
+        --plot-red: #f87171;
+        --svg-shard-empty: #1e242d;
       }
     }
 
@@ -165,8 +187,81 @@
     .xref a { color: var(--accent); font-weight: 600; text-decoration: none; }
     .xref a:hover { text-decoration: underline; }
 
-    /* dispatch diagram */
+    /* figures, plots & diagrams */
     .dispatch-svg { display: block; margin: 0 auto; overflow: visible; }
+    .mesh-svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+    .figure {
+      background: var(--fig-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 16px 14px;
+      margin: 1.6em 0;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .figure canvas {
+      width: 100%;
+      height: 300px;
+      display: block;
+    }
+    .plot-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      align-items: center;
+      margin-bottom: 10px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.84rem;
+      color: var(--ink);
+    }
+    .plot-controls label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 500;
+    }
+    .plot-controls input[type="range"] {
+      width: 140px;
+      accent-color: var(--accent);
+    }
+    .plot-controls select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--step-border);
+      border-radius: 5px;
+      padding: 3px 8px;
+      font-size: 0.82rem;
+      font-family: inherit;
+    }
+    .plot-readout {
+      display: block;
+      font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      color: var(--accent);
+      margin: 0 2px 10px;
+      line-height: 1.5;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      justify-content: center;
+      margin-top: 12px;
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+    .legend-item { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .lg { display: inline-block; width: 22px; height: 3px; border-radius: 2px; background: var(--c); }
+    .lg.dash { background: repeating-linear-gradient(90deg, var(--c, var(--plot-gray)) 0 5px, transparent 5px 9px); }
+    .figure-caption {
+      font-size: 0.85rem;
+      color: var(--muted);
+      line-height: 1.6;
+      margin: 14px 4px 2px;
+    }
+    .figure-caption strong { color: var(--text); }
 
     footer { border-top: 1px solid var(--border); padding: 28px 24px; text-align: center; font-size: 0.82rem; color: var(--muted); }
 
@@ -189,10 +284,14 @@
     <a href="#ep-groups">Groups &amp; ranks</a>
     <a href="#ep-tradeoffs">EP tradeoffs</a>
     <a href="#dropless">Local expert groups</a>
+    <a href="#padding-imbalance">Padding skew</a>
     <a href="#tp-in-moe">TP in MoE</a>
+    <a href="#ep-vs-etp">EP vs ETP</a>
     <a href="#dp">DP interaction</a>
     <a href="#worked">Worked example</a>
     <a href="#ceiling">Throughput ceiling</a>
+    <a href="#efsdp">Rack EP + eFSDP</a>
+    <a href="#efsdp-overlap">eFSDP overlap</a>
     <a href="#frameworks">Framework support</a>
     <a href="#summary">Summary</a>
   </div>
@@ -202,7 +301,7 @@
 <div class="hero">
   <span class="hero-pill">Systems · Parallelism</span>
   <h1>MoE Parallelism — EP, TP, and Throughput Tradeoffs</h1>
-  <p>How distributed expert pools exchange tokens: EP groups versus local expert groups, logical payload versus network traffic, and the memory, load-balance, and topology tradeoffs behind an EP plan.</p>
+  <p>How distributed expert pools exchange tokens and scale past one NVLink rack: EP groups versus local expert groups, padding-induced routing skew, fixed-budget EP versus Expert-TP, two-mesh rack-local EP with cross-rack eFSDP, and the token budget required to hide RDMA communication behind compute.</p>
 </div>
 
 <div class="page-wrap">
@@ -540,6 +639,45 @@
     and <a href="mfu.html#mai-accounting">the distinct efficiency denominators</a>.
   </p>
 
+  <h3 id="padding-imbalance">Padding-induced routing imbalance</h3>
+  <p>
+    Padded fixed-shape batches (<code>[B, S]</code>) hurt MoE models disproportionately more than
+    dense transformers. In a dense model, padding wastes compute <strong>linearly</strong> in linear/FFN
+    projections (multiplying pad rows by \(W\) only to discard them) and <strong>quadratically</strong> in
+    attention (expanding \(\sum_i s_i^2\) to \(b\cdot S_{\max}^2\) unless tiles are skipped). In an MoE
+    layer, padding adds a third failure mode: <strong>artificial hot-expert stragglers</strong>.
+  </p>
+  <p>
+    Because pad tokens share the same pad token embedding — and collapse to identical or near-identical
+    hidden states when masked out of attention — a deterministic top-\(K\) router hashes all of them to
+    the <em>same</em> expert(s). Even a moderate pad fraction concentrates onto a single EP rank,
+    spiking \(\lambda\) and stalling every other rank at the combine barrier. Without explicit masking,
+    those pad assignments also distort auxiliary load-balancing losses and expert-bias trackers.
+  </p>
+  <div class="step">
+    <div class="step-label">Illustrative example — 33% padding becomes 2× skew</div>
+    <p style="margin:0; font-size:.92rem">
+      Consider three variable-length documents of 3, 5, and 8 tokens (16 real tokens) padded into a
+      <code>[3, 8]</code> batch of 24 slots — 8 pad tokens (33% padding), as illustrated in
+      Lequn Chen's <a href="https://lotus-agentsys-2026-11-17.pplx.app">AgentSys 2026 Lotus talk</a>
+      (<a href="https://le.qun.ch/en/blog/2026/09/07/no-pp/">companion note</a>). Suppose top-1 routing
+      splits the 16 real tokens perfectly across 4 experts (<code>4, 4, 4, 4</code>). All 8 identical
+      pad tokens deterministically hit one expert (say <code>E3</code>), turning the load vector into
+      <code>4, 4, 4, 12</code>: average load is 6, maximum is 12, so \(\lambda = 12/6 = 2.0\), and
+      <code>E3</code> runs \(3\times\) the real-token work while the other three ranks wait.
+    </p>
+  </div>
+  <p>
+    There are two ways out. A padded stack can thread a <code>padding_mask</code> into the router to
+    zero out pad routing weights and exclude pad tokens from auxiliary-loss statistics — a patch that
+    exists only to undo padding. The cleaner systems fix is to eliminate padding altogether via
+    unpadded, packed variable-length execution (concatenating sequences into a flat <code>[T]</code>
+    token tensor with cumulative sequence offsets <code>cu_seqlens</code> for varlen attention).
+    Remember that packing is an execution layout, not a free objective change: keep per-token versus
+    per-example loss normalization explicit (see
+    <a href="../transformer/long-context-scaling.html#packing-loss">packing and loss-weighting semantics →</a>).
+  </p>
+
   <h3 id="ep-sizing">Size EP from assignments and placement, not \(E/K\)</h3>
   <p>
     For \(B\) group-wide tokens and top-\(K\) routing, uniform routing gives:
@@ -585,6 +723,69 @@
     a \(4D\) dense FFN means \(D_e=D\), not \(D/4\). See the
     <a href="../transformer/moe-routing.html#granularity">shape example</a>.
   </div>
+
+  <h3 id="ep-vs-etp">Fixed GPU budget: pure EP vs. EP × Expert-TP (ETP)</h3>
+  <p>
+    On a fixed GPU budget inside one NVLink domain (for example, 64 GPUs), Expert Tensor Parallelism
+    (<code>ETP</code>) and <code>EP</code> partition the same pool orthogonally: raising
+    <code>ETP</code> from 1 to 4 shrinks <code>EP</code> from 64 to 16 (<code>EP=64</code> vs.
+    <code>EP=16 × ETP=4</code>). Let \(A_i\) be the routed token load on GPU \(i\) under pure
+    <code>EP=64</code>. Under <code>EP=16 × ETP=4</code>, each 4-GPU <code>ETP</code> group pools the
+    experts of four ranks and splits every expert matrix 4 ways, so each rank's work tracks the group mean:
+  </p>
+  <div class="result">
+    <div class="result-label">ETP pools skew without changing total work</div>
+    \[
+      B_g = \frac{A_{4g} + A_{4g+1} + A_{4g+2} + A_{4g+3}}{4},
+      \qquad
+      \overline{B} = \overline{A},
+      \qquad
+      \max_g B_g \le \max_i A_i \;\Longrightarrow\; \lambda(B) \le \lambda(A).
+    \]
+  </div>
+  <p>
+    Pooling provably lowers routing skew \(\lambda\), yet <strong>less load skew does not automatically
+    mean faster step time</strong> (as analyzed in Lequn Chen's
+    <a href="https://le.qun.ch/en/blog/2026/09/08/minimalism-parallelism/">minimalist parallelism analysis</a>
+    and <a href="https://lotus-agentsys-2026-11-17.pplx.app">AgentSys 2026 slides</a>). Cutting
+    <code>EP=64</code> into <code>EP=16 × ETP=4</code> pays four concrete penalties:
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Dimension (64-GPU budget)</th><th>Pure <code>EP=64</code></th><th><code>EP=16 × ETP=4</code></th></tr></thead>
+      <tbody>
+        <tr><td>Routing skew \(\lambda\)</td><td>Exposed at single-rank granularity (\(\max_i A_i / \overline{A}\))</td><td>Smoothed across 4-GPU groups (\(\lambda(B) \le \lambda(A)\))</td></tr>
+        <tr><td>Expert GEMM width</td><td>Full \(D_e\) (already narrow in fine-grained MoE, e.g., 1536–2048)</td><td>\(D_e / 4\) (narrower tiles, lower tensor-core utilization)</td></tr>
+        <tr><td>Token dispatch copies</td><td>\(1\times\) copy per routed expert</td><td><strong>\(\text{ETP}\times\) (\(4\times\)) duplicated dispatches</strong> — each token must reach all 4 shard owners</td></tr>
+        <tr><td>Expert activation memory</td><td>Local rank's tokens only</td><td>Higher — every GPU in the <code>ETP</code> group buffers the pooled \(4\times\) token inputs</td></tr>
+        <tr><td>Extra collectives</td><td>None inside expert FFN</td><td>Per-layer <code>ETP</code> ReduceScatter / AllReduce synchronization points</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    <code>ETP</code> only wins if the reduction in straggler wait beats all four added costs in a matched
+    benchmark. When routing skew is the true bottleneck, dynamic redundant-expert placement and online load
+    planning can reduce \(\lambda\) without slicing expert GEMM width or multiplying dispatch traffic.
+  </p>
+
+  <h3 id="cp-vs-tp">Dense layers on a fixed NVLink domain: <code>CP × TP = G</code></h3>
+  <p>
+    A parallel fixed-budget constraint holds for dense attention and projection layers inside an NVLink
+    group of \(G\) GPUs. <a href="sequence-parallelism.html#all-gather-kv">Context Parallelism (<code>CP</code>)</a>
+    partitions the token/sequence rows while <a href="tensor-parallelism.html">Tensor Parallelism
+    (<code>TP</code>)</a> partitions projection columns and attention heads, obeying
+    \(\mathrm{CP}\times\mathrm{TP} = G\). Raising <code>TP</code> lowers <code>CP</code> by the same
+    factor: every GPU still computes \(1/G\) of the ideal dense projection FLOPs on the same NVLink
+    fabric. Thus <code>TP</code> is a <em>different partition</em>, not free extra parallelism.
+  </p>
+  <p>
+    When long-context training (e.g., 256K–1M tokens) already consumes the NVLink domain with
+    <code>CP</code>, adding <code>TP</code> competes directly with <code>CP</code>, inserts per-layer
+    <code>TP</code> collectives, and can hit head-count or kernel ceilings (few KV heads in GQA,
+    matrix-absorbed MLA kernels, head-padded sparse attention, or low-head linear-attention mixers).
+    Revisit dense <code>TP</code> only when a single materialized layer does not fit in HBM, local
+    token work per GPU is too small for <code>CP</code> alone, or matched measurements confirm a net win.
+  </p>
 
   <h3>The counterexample: a 236B model with no TP at all</h3>
   <p>
@@ -644,7 +845,9 @@
       <strong>ZeRO-3 + EP</strong>: with parameter sharding across DP replicas, each DP rank holds
       \(1/DP\) of each expert shard's parameters. The ZeRO AllGather before expert GEMMs gathers full
       expert weights for computation, then shards them back. This stacks with EP: each rank holds
-      \((E/EP)/DP\) worth of expert parameters in its ZeRO partition.
+      \((E/EP)/DP\) worth of expert parameters in its ZeRO partition. See
+      <a href="#efsdp">§9</a> and <a href="#efsdp-overlap">§10</a> for the multi-rack FSDP2 + EP
+      ("<code>eFSDP</code>") formulation and its compute-overlap budget.
     </li>
   </ul>
   <div class="result">
@@ -804,8 +1007,406 @@ Node 1 / EP group B: {GPU 4, GPU 5, GPU 6, GPU 7}
     and overlap under the intended topology and capacity policy.
   </div>
 
+  <!-- ════════════════════════ RACK EP + CROSS-RACK EFSDP ════════════════════════ -->
+  <h2 id="efsdp">9 · Rack-local EP + cross-rack eFSDP (two-mesh sharding)</h2>
+  <p>
+    The <a href="#dp">ZeRO-3 + EP</a> sketch in §6 becomes mandatory once a frontier MoE model outgrows a
+    single NVLink domain. As worked out in Lequn Chen's AgentSys 2026 talk on Perplexity's Lotus
+    (<a href="https://www.youtube.com/watch?v=HEF5Lo88FxI">video</a>,
+    <a href="https://lotus-agentsys-2026-11-17.pplx.app">slides</a>,
+    <a href="https://le.qun.ch/en/blog/2026/09/08/minimalism-parallelism/">companion post</a>;
+    talk-reported figures, code not yet open-sourced), the starting point is pure resident-memory arithmetic.
+  </p>
+
+  <h3>The 1T-parameter memory wall</h3>
+  <p>
+    Count conservative mixed-precision AdamW resident state when gradients stay in FP32 and BF16 weights
+    remain resident (2 bytes/param heavier than the FP16-grad 16 B/param baseline in
+    <a href="torch-distributed.html#ddp">Data Parallelism §3</a>):
+  </p>
+  <div class="result">
+    <div class="result-label">18 bytes per parameter — before any activations</div>
+    \[
+      \underbrace{4\text{ B}}_{\text{FP32 master}}
+      + \underbrace{8\text{ B}}_{\text{FP32 Adam } m,v}
+      + \underbrace{4\text{ B}}_{\text{FP32 grad}}
+      + \underbrace{2\text{ B}}_{\text{BF16 weight}}
+      = 18\text{ B/param}
+      \quad\Longrightarrow\quad
+      1\text{T params} \times 18\text{ B} = \mathbf{18\text{ TB}} \;>\; \mathbf{13.4\text{ TB}}
+    \]
+    <div style="font-size:0.85rem;color:var(--muted);margin-top:6px">
+      One <a href="../hardware/gpu-generations.html#nvl72">GB200 NVL72</a> rack holds up to ~13.4 TB of
+      usable HBM (72 × ~186 GB). Before activations, EP buffers, or FSDP scratch space, 1T-scale resident
+      state already overflows one rack — some model state <em>must</em> cross the rack boundary over RDMA.
+    </div>
+  </div>
+  <p>
+    In frontier MoE architectures, roughly <strong>98% of parameters live in routed experts</strong> and
+    only ~2% in dense layers (attention, norms, embeddings). That asymmetry turns the multi-rack memory
+    problem into an <em>expert-sharding</em> problem: keep latency-sensitive token exchange inside NVLink,
+    and push parameter sharding across racks over RDMA.
+  </p>
+
+  <h3>Two-mesh layout: dense vs. expert process groups</h3>
+  <p>
+    Rather than forcing dense and expert weights onto one uniform sharding group, split the cluster into
+    two orthogonal views of the same <code>world</code> GPUs:
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Parameter family</th><th>Device mesh</th><th>Placement rule</th><th>Example (256 GB200 · 4 racks)</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Dense</strong> (~2% params)</td>
+          <td><code>(d_rep, fsdp, cp)</code></td>
+          <td>Sharded over <code>fsdp × cp</code> (within NVLink when <code>fsdp × cp ≤ NVL</code>), replicated across <code>d_rep</code>; total DP = <code>d_rep × fsdp</code></td>
+          <td><code>(4, 1, 64)</code> — <code>CP=64</code> inside each rack, 4 replicas across racks</td>
+        </tr>
+        <tr>
+          <td><strong>Experts</strong> (~98% params)</td>
+          <td><code>(e_fsdp, ep)</code></td>
+          <td>Whole experts spread across <code>ep ≤ NVL</code> inside each rack; each expert's state sharded across matching GPU position <code>k</code> in every rack via <code>e_fsdp</code> over RDMA</td>
+          <td><code>(4, 64)</code> — <code>EP=64</code> on NVLink inside each rack, <code>eFSDP=4</code> across racks</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Both meshes cover all ranks: <code>d_rep × fsdp × cp = e_fsdp × ep = world</code>. At tens-of-thousands-GPU
+    scale, an outer expert-replication axis <code>e_rep</code> can be added above <code>e_fsdp</code> so
+    sharding degree does not grow unboundedly.
+  </p>
+  <p>
+    <strong>Why dense FSDP and expert <code>eFSDP</code> must use distinct process groups:</strong>
+    inside a rack, every GPU participates in the same dense layers, so dense FSDP can shard across all
+    <code>fsdp × cp</code> ranks in the rack (or across racks). By contrast, GPU <code>k</code> and
+    GPU <code>j ≠ k</code> inside the same rack own <em>disjoint expert IDs</em>. Sharding or
+    reduce-scattering experts across intra-rack EP peers would mix weights and gradients belonging to
+    different experts. Expert <code>eFSDP</code> therefore connects only matching local position
+    <code>k</code> across racks (<code>{Rack 1 GPU k, Rack 2 GPU k, …}</code>) — making the
+    distinct-group principle from <a href="#dp">§6</a> and <a href="#worked">§7</a> concrete for
+    multi-rack <a href="torch-distributed.html#fsdp">FSDP2</a> / ZeRO-3 + EP.
+  </p>
+
+  <div class="figure">
+    <svg class="mesh-svg" viewBox="0 0 760 274" role="img" aria-label="Four NVL72 racks where matching GPU k in each rack stores one quarter of expert E (E1 through E4), runs cross-rack eFSDP All-Gather over RDMA to reconstruct full expert E inside every rack, and keeps EP=64 token dispatch and combine on intra-rack NVLink.">
+      <defs>
+        <marker id="efsdp-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--warning-border)"/>
+        </marker>
+      </defs>
+
+      <!-- Top section header -->
+      <text x="16" y="18" font-size="11" font-weight="600" fill="var(--muted)" letter-spacing="0.4">RESIDENT STATE — ONE EXPERT E SHARDED ACROSS MATCHING GPU k IN 4 RACKS (e_fsdp = 4)</text>
+
+      <!-- 4 resident racks -->
+      <!-- Rack 1 -->
+      <rect x="16" y="28" width="168" height="72" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3"/>
+      <text x="100" y="45" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text)">Rack 1 · GPU k</text>
+      <text x="100" y="59" text-anchor="middle" font-size="9.8" fill="var(--muted)">owns 1/4 state (E1)</text>
+      <rect x="26" y="67" width="34" height="22" rx="3" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.2"/>
+      <text x="43" y="82" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--bg)">E1</text>
+      <rect x="64" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="102" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="140" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+
+      <!-- Rack 2 -->
+      <rect x="200" y="28" width="168" height="72" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3"/>
+      <text x="284" y="45" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text)">Rack 2 · GPU k</text>
+      <text x="284" y="59" text-anchor="middle" font-size="9.8" fill="var(--muted)">owns 1/4 state (E2)</text>
+      <rect x="210" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="248" y="67" width="34" height="22" rx="3" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.2"/>
+      <text x="265" y="82" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--bg)">E2</text>
+      <rect x="286" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="324" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+
+      <!-- Rack 3 -->
+      <rect x="384" y="28" width="168" height="72" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3"/>
+      <text x="468" y="45" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text)">Rack 3 · GPU k</text>
+      <text x="468" y="59" text-anchor="middle" font-size="9.8" fill="var(--muted)">owns 1/4 state (E3)</text>
+      <rect x="394" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="432" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="470" y="67" width="34" height="22" rx="3" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.2"/>
+      <text x="487" y="82" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--bg)">E3</text>
+      <rect x="508" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+
+      <!-- Rack 4 -->
+      <rect x="568" y="28" width="168" height="72" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3"/>
+      <text x="652" y="45" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text)">Rack 4 · GPU k</text>
+      <text x="652" y="59" text-anchor="middle" font-size="9.8" fill="var(--muted)">owns 1/4 state (E4)</text>
+      <rect x="578" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="616" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="654" y="67" width="34" height="22" rx="3" fill="var(--svg-shard-empty)" stroke="var(--step-border)" stroke-dasharray="3 2" stroke-width="1"/>
+      <rect x="692" y="67" width="34" height="22" rx="3" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.2"/>
+      <text x="709" y="82" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--bg)">E4</text>
+
+      <!-- RDMA bus connecting GPU k across all 4 racks -->
+      <line x1="100" y1="100" x2="100" y2="128" stroke="var(--warning-border)" stroke-width="1.8"/>
+      <line x1="284" y1="100" x2="284" y2="128" stroke="var(--warning-border)" stroke-width="1.8"/>
+      <line x1="468" y1="100" x2="468" y2="128" stroke="var(--warning-border)" stroke-width="1.8"/>
+      <line x1="652" y1="100" x2="652" y2="128" stroke="var(--warning-border)" stroke-width="1.8"/>
+      <line x1="100" y1="128" x2="652" y2="128" stroke="var(--warning-border)" stroke-width="2"/>
+      <line x1="100" y1="128" x2="100" y2="158" stroke="var(--warning-border)" stroke-width="1.8" marker-end="url(#efsdp-arrow)"/>
+      <line x1="284" y1="128" x2="284" y2="158" stroke="var(--warning-border)" stroke-width="1.8" marker-end="url(#efsdp-arrow)"/>
+      <line x1="468" y1="128" x2="468" y2="158" stroke="var(--warning-border)" stroke-width="1.8" marker-end="url(#efsdp-arrow)"/>
+      <line x1="652" y1="128" x2="652" y2="158" stroke="var(--warning-border)" stroke-width="1.8" marker-end="url(#efsdp-arrow)"/>
+
+      <!-- RDMA collective pill -->
+      <rect x="176" y="110" width="408" height="36" rx="7" fill="var(--warning-bg)" stroke="var(--warning-border)" stroke-width="1.5"/>
+      <text x="380" y="125" text-anchor="middle" font-size="11" font-weight="600" fill="var(--note-fg)">eFSDP All-Gather (weights)  ↔  Reduce-Scatter (grads)</text>
+      <text x="380" y="139" text-anchor="middle" font-size="9.8" fill="var(--muted)">Cross-rack RDMA · only matching GPU k peers communicate</text>
+
+      <!-- Bottom active compute racks -->
+      <!-- Rack 1 compute -->
+      <rect x="16" y="164" width="168" height="98" rx="7" fill="var(--accent-light)" stroke="var(--accent)" stroke-width="1.4"/>
+      <text x="100" y="180" text-anchor="middle" font-size="11" font-weight="600" fill="var(--accent)">Rack 1 · NVLink (EP=64)</text>
+      <rect x="26" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="43" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E1</text>
+      <rect x="64" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="81" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E2</text>
+      <rect x="102" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="119" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E3</text>
+      <rect x="140" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="157" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E4</text>
+      <text x="100" y="226" text-anchor="middle" font-size="9.8" font-weight="600" fill="var(--ink)">↑ dispatch   ↓ combine</text>
+      <rect x="26" y="233" width="148" height="20" rx="4" fill="var(--fig-bg)" stroke="var(--teal-border)" stroke-width="1"/>
+      <text x="100" y="247" text-anchor="middle" font-size="9.6" fill="var(--muted)">rack-local tokens (CP=64)</text>
+
+      <!-- Rack 2 compute -->
+      <rect x="200" y="164" width="168" height="98" rx="7" fill="var(--accent-light)" stroke="var(--accent)" stroke-width="1.4"/>
+      <text x="284" y="180" text-anchor="middle" font-size="11" font-weight="600" fill="var(--accent)">Rack 2 · NVLink (EP=64)</text>
+      <rect x="210" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="227" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E1</text>
+      <rect x="248" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="265" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E2</text>
+      <rect x="286" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="303" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E3</text>
+      <rect x="324" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="341" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E4</text>
+      <text x="284" y="226" text-anchor="middle" font-size="9.8" font-weight="600" fill="var(--ink)">↑ dispatch   ↓ combine</text>
+      <rect x="210" y="233" width="148" height="20" rx="4" fill="var(--fig-bg)" stroke="var(--teal-border)" stroke-width="1"/>
+      <text x="284" y="247" text-anchor="middle" font-size="9.6" fill="var(--muted)">rack-local tokens (CP=64)</text>
+
+      <!-- Rack 3 compute -->
+      <rect x="384" y="164" width="168" height="98" rx="7" fill="var(--accent-light)" stroke="var(--accent)" stroke-width="1.4"/>
+      <text x="468" y="180" text-anchor="middle" font-size="11" font-weight="600" fill="var(--accent)">Rack 3 · NVLink (EP=64)</text>
+      <rect x="394" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="411" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E1</text>
+      <rect x="432" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="449" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E2</text>
+      <rect x="470" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="487" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E3</text>
+      <rect x="508" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="525" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E4</text>
+      <text x="468" y="226" text-anchor="middle" font-size="9.8" font-weight="600" fill="var(--ink)">↑ dispatch   ↓ combine</text>
+      <rect x="394" y="233" width="148" height="20" rx="4" fill="var(--fig-bg)" stroke="var(--teal-border)" stroke-width="1"/>
+      <text x="468" y="247" text-anchor="middle" font-size="9.6" fill="var(--muted)">rack-local tokens (CP=64)</text>
+
+      <!-- Rack 4 compute -->
+      <rect x="568" y="164" width="168" height="98" rx="7" fill="var(--accent-light)" stroke="var(--accent)" stroke-width="1.4"/>
+      <text x="652" y="180" text-anchor="middle" font-size="11" font-weight="600" fill="var(--accent)">Rack 4 · NVLink (EP=64)</text>
+      <rect x="578" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="595" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E1</text>
+      <rect x="616" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="633" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E2</text>
+      <rect x="654" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="671" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E3</text>
+      <rect x="692" y="188" width="34" height="22" rx="3" fill="var(--accent)"/><text x="709" y="203" text-anchor="middle" font-size="10" font-weight="600" fill="var(--bg)">E4</text>
+      <text x="652" y="226" text-anchor="middle" font-size="9.8" font-weight="600" fill="var(--ink)">↑ dispatch   ↓ combine</text>
+      <rect x="578" y="233" width="148" height="20" rx="4" fill="var(--fig-bg)" stroke="var(--teal-border)" stroke-width="1"/>
+      <text x="652" y="247" text-anchor="middle" font-size="9.6" fill="var(--muted)">rack-local tokens (CP=64)</text>
+    </svg>
+    <p class="figure-caption">
+      <strong>Decouple weight sharding from token routing.</strong> Each rack holds only \(1/e_\text{fsdp}\)
+      of expert \(E\)'s resident state on GPU \(k\). Before layer compute, a cross-rack <code>eFSDP</code>
+      All-Gather over RDMA materializes the full expert \(E\) inside every rack — so intra-rack
+      <code>EP=64</code> dispatch, grouped-GEMM MoE kernels, and combine stay 100% on NVLink.
+    </p>
+  </div>
+
+  <h3>Exact per-layer lifecycle</h3>
+  <div class="step">
+    <div class="step-label">1 · Pre-forward (RDMA prefetch / All-Gather)</div>
+    <p style="margin:0; font-size:.92rem">
+      While layer \(\ell-1\) computes, an asynchronous <code>eFSDP</code> All-Gather across matching
+      GPU <code>k</code> in all <code>e_fsdp</code> racks reassembles the full BF16 weights of layer
+      \(\ell\)'s local experts inside every rack.
+    </p>
+  </div>
+  <div class="step">
+    <div class="step-label">2 · In-rack EP forward (NVLink, completely unchanged)</div>
+    <p style="margin:0; font-size:.92rem">
+      Because each rack now holds a complete set of experts, rack-local <code>EP</code> AlltoAll
+      dispatch, grouped-GEMM expert compute, and combine run identically to single-rack training —
+      no cross-node EP dispatcher or RDMA token routing is needed.
+    </p>
+  </div>
+  <div class="step">
+    <div class="step-label">3 · Post-forward reshard (free borrowed shards)</div>
+    <p style="margin:0; font-size:.92rem">
+      Immediately after layer \(\ell\)'s forward finishes, each rank frees the borrowed remote shards
+      (<code>reshard_after_forward=True</code>), returning expert weight memory to its permanent
+      \(1/e_\text{fsdp}\) baseline.
+    </p>
+  </div>
+  <div class="step">
+    <div class="step-label">4 · Backward (re-All-Gather + Reduce-Scatter over RDMA)</div>
+    <p style="margin:0; font-size:.92rem">
+      In reverse layer order, <code>eFSDP</code> prefetches layer \(\ell\)'s full BF16 expert weights
+      again over RDMA, executes local backward and in-rack NVLink EP gradient exchange, discards the
+      unsharded weights, and <strong>Reduce-Scatters</strong> the expert weight gradients across the
+      <code>e_fsdp</code> group so each rank accumulates gradients only for its owned shard.
+    </p>
+  </div>
+
+  <!-- ════════════════════════ EFSDP OVERLAP ════════════════════════ -->
+  <h2 id="efsdp-overlap">10 · Hiding eFSDP communication behind compute</h2>
+  <p>
+    Cross-rack <code>eFSDP</code> solves the memory wall, so the performance question reduces to one
+    inequality: <em>can each layer's RDMA collectives finish while the GPU is busy computing adjacent
+    layers?</em> Because <code>eFSDP</code> moves <strong>parameters and weight gradients</strong>, its
+    byte volume is independent of token count — while layer compute grows linearly with the number of
+    local tokens per GPU.
+  </p>
+
+  <h3>Per-layer RDMA volume and the overlap condition</h3>
+  <p>
+    Let \(W_\text{local} = \frac{N_\text{routed}}{L \cdot EP}\times 2\text{ B}\) be one layer's full
+    BF16 weight size for the experts owned by a single EP rank. Across an <code>e_fsdp</code> group,
+    each rank already holds \(1/e_\text{fsdp}\) of those weights and moves the remaining
+    \((e_\text{fsdp}-1)/e_\text{fsdp}\) fraction on three collectives: forward BF16 weight All-Gather,
+    backward BF16 weight re-All-Gather, and backward gradient Reduce-Scatter (\(G_\text{local}\)):
+  </p>
+  <div class="result">
+    <div class="result-label">eFSDP per-layer bytes and minimum tokens/GPU to hide RDMA</div>
+    \[
+      V_\text{eFSDP} = \frac{e_\text{fsdp}-1}{e_\text{fsdp}}\bigl(2 W_\text{local} + G_\text{local}\bigr)
+      \;\le\; 2 W_\text{local} + G_\text{local},
+      \qquad
+      G_\text{local} =
+      \begin{cases}
+        2 W_\text{local} & \text{(FP32 grad RS, 4 B/param)},\\
+        W_\text{local}   & \text{(BF16 grad RS, 2 B/param)}.
+      \end{cases}
+    \]
+    \[
+      t_\text{comm} = \frac{V_\text{eFSDP}}{B_\text{RDMA}} \;\le\; t_\text{compute}(T_\text{gpu})
+      \quad\Longleftrightarrow\quad
+      T_\text{gpu} \;\ge\; T_\text{hide} = \frac{V_\text{eFSDP} \cdot F_\text{eff}}{B_\text{RDMA} \cdot C_\text{tok}}
+    \]
+    <div style="font-size:0.85rem;color:var(--muted);margin-top:6px">
+      Here \(B_\text{RDMA}\) is effective per-GPU RDMA bandwidth, \(F_\text{eff}\) is achieved compute
+      throughput, and \(C_\text{tok}\) is per-layer compute work per token (including recompute and
+      attention). Since \(W_\text{local} \propto 1/EP\), shrinking the NVLink domain directly raises
+      \(T_\text{hide}\).
+    </div>
+  </div>
+
+  <div class="note">
+    <strong>FP32 gradient Reduce-Scatter doubles RS traffic — check your FSDP2 policy.</strong>
+    Reducing weight gradients in FP32 moves \(4 W_\text{local}\) total bytes per layer instead of
+    \(3 W_\text{local}\) for BF16 (+33% total eFSDP bytes, 2× on the Reduce-Scatter step). In
+    <a href="https://docs.pytorch.org/docs/stable/distributed.fsdp.fully_shard.html">PyTorch FSDP2</a>
+    (<code>MixedPrecisionPolicy(param_dtype=..., reduce_dtype=...)</code>), PyTorch 2.15
+    (<a href="https://github.com/pytorch/pytorch/pull/194434">PR #194434</a>) changed
+    <code>reduce_dtype=None</code> so FP32 parameters with <code>param_dtype=torch.bfloat16</code>
+    now follow <code>grad_dtype</code> and reduce in <strong>FP32</strong> rather than silently
+    downcasting to <code>param_dtype</code> (BF16). Set <code>reduce_dtype=torch.bfloat16</code>
+    explicitly only if BF16 gradient reduction is acceptable for your run. Note also that FSDP2's
+    <code>set_separate_reduce_scatter_group(True)</code> lets backward AG and RS run on distinct
+    NCCL communicators instead of serializing on one communicator.
+  </div>
+
+  <h3>Illustrative calculation (Lotus talk-reported GLM-5.2-scale numbers)</h3>
+  <p>
+    The following numbers are a <strong>talk-reported illustrative calculation</strong> from
+    Lequn Chen's <a href="https://lotus-agentsys-2026-11-17.pplx.app">AgentSys 2026 Lotus talk</a>
+    and <a href="https://le.qun.ch/en/blog/2026/09/08/minimalism-parallelism/">Part 2 blog post</a>
+    for a GLM-5.2-scale MoE (~753B total params, 78 layers, 98% experts, ~0.5B active params/layer) —
+    not a universal constant across models or fabrics:
+  </p>
+  <ul>
+    <li><strong>Per-rank expert weights per layer (<code>EP=64</code>):</strong>
+      \(W_\text{local} \approx \frac{753\text{B}}{78} \times 0.98 \times 2\text{ B} / 64 \approx 300\text{ MB}\).</li>
+    <li><strong>Conservative RDMA payload (large-\(e_\text{fsdp}\) upper bound):</strong>
+      \(300\text{ MB (fwd AG)} + 300\text{ MB (bwd AG)} + 600\text{ MB (FP32 grad RS)} \approx \mathbf{1.2\text{ GB}}\)
+      per layer per rank.</li>
+    <li><strong>Communication time at ~45 GB/s RDMA</strong> (conservative for a 400 Gbps GB200 NIC):
+      \(1.2\text{ GB} / 45\text{ GB/s} \approx \mathbf{27\text{ ms}}\)/layer.</li>
+    <li><strong>Compute budget per token:</strong>
+      linear layers with full activation recomputation take \(8 \times 0.5\text{B} = 4\text{ GFLOP/tok}\);
+      adding an empirical 2:1 attention-to-linear ratio at 256K context (conservative vs. 4:1 at 1M)
+      gives \(C_\text{tok} \approx 12\text{ GFLOP/tok}\). At an overestimated
+      \(F_\text{eff} = 2.0\text{ PFLOP/s}\) (80% of GB200's 2.5 PFLOP/s spec):
+      \(T_\text{hide} \approx (2.0\text{ PFLOP/s} \times 27\text{ ms}) / (12\text{ GFLOP/tok}) \approx \mathbf{4{,}500}\)
+      tokens/GPU (quoted on the slides as <strong>~4K–5K tokens/GPU</strong>, well below the
+      \(1\text{M}/64 = 16{,}384\) tokens/GPU available in 1M-context training).</li>
+  </ul>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Hardware topology (talk-reported, GLM-5.2 @ 256K)</th><th>NVLink domain / EP</th><th>Min tokens/GPU to hide FSDP</th><th>Why</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>GB200, 1 rack (NVL72)</strong></td><td>72 GPUs (no cross-rack RDMA)</td><td><strong>0.9K</strong></td><td>FSDP collectives stay inside NVLink bandwidth</td></tr>
+        <tr><td><strong>GB200, 2 racks (NVL72)</strong></td><td><code>EP=64</code> inside each rack</td><td><strong>4.0K</strong> (~4.5K–5K upper bound)</td><td>Small \(W_\text{local}\approx 300\text{ MB}\) over ~45 GB/s RDMA</td></tr>
+        <tr><td><strong>B200 NVL8, 128 GPUs</strong></td><td>8 GPUs (<code>EP=8</code>)</td><td><strong>≥ 32K</strong></td><td>\(8\times\) smaller NVLink domain \(\Rightarrow 8\times\) larger \(W_\text{local}\) (~2.4 GB) plus heavier inter-node traffic</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p style="font-size:0.9rem; color:var(--muted);">
+    In the companion post's B300 NVL8 calculation (where per-GPU RDMA doubles to 800 Gbps / ~90 GB/s),
+    the 256K overlap threshold drops back to ~20.3K tokens/GPU — still met by a 32K-token/GPU microbatch.
+  </p>
+
+  <div class="figure">
+    <div class="plot-controls">
+      <label for="efsdp-bw">RDMA bandwidth: <strong id="efsdp-bw-val">45</strong> GB/s
+        <input id="efsdp-bw" type="range" min="30" max="100" step="5" value="45">
+      </label>
+      <label for="efsdp-racks">eFSDP degree:
+        <select id="efsdp-racks">
+          <option value="1.0" selected>Upper bound (e_fsdp → ∞)</option>
+          <option value="0.875">8 racks (7/8)</option>
+          <option value="0.75">4 racks (3/4)</option>
+          <option value="0.5">2 racks (1/2)</option>
+        </select>
+      </label>
+    </div>
+    <output id="efsdp-readout" class="plot-readout" aria-live="polite"></output>
+    <canvas id="plot-efsdp-overlap" aria-label="Minimum tokens per GPU required to hide cross-rack eFSDP communication versus effective per-GPU RDMA bandwidth for EP=8, EP=16, and EP=64 with FP32 or BF16 gradient Reduce-Scatter"></canvas>
+    <div class="legend">
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-amber)"></span> EP=8 (NVL8), FP32 grad RS</span>
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-violet)"></span> EP=16, FP32 grad RS</span>
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-teal)"></span> EP=64 (NVL72), FP32 grad RS</span>
+      <span class="legend-item"><span class="lg dash" style="--c:var(--plot-teal-lt)"></span> EP=64 (NVL72), BF16 grad RS</span>
+      <span class="legend-item"><span class="lg dash" style="--c:var(--plot-gray)"></span> 16.4K tok/GPU (1M / CP=64)</span>
+    </div>
+    <p class="figure-caption">
+      <strong>Wider NVLink EP and faster RDMA collapse the overlap threshold.</strong>
+      Modeled on the talk-reported GLM-5.2-scale parameters (\(W_\text{local}=300\text{ MB}\) at
+      <code>EP=64</code>, \(12\text{ GFLOP/tok}\) including 2:1 attention, \(F_\text{eff}=2.0\text{ PFLOP/s}\);
+      excludes dense-parameter FSDP). At 45 GB/s RDMA (400G class), <code>EP=64</code> hides FP32
+      <code>eFSDP</code> behind ~4.4K tokens/GPU (~3.3K with BF16 grad RS), well below the 16.4K
+      tokens/GPU of a 1M-token sequence across <code>CP=64</code>; shrinking to <code>EP=8</code> (NVL8)
+      multiplies \(W_\text{local}\) by \(8\times\) and pushes the threshold to ~35.6K tokens/GPU.
+    </p>
+    <noscript>
+      <p class="figure-caption">
+        At 45 GB/s RDMA (large-<code>e_fsdp</code> upper bound): <code>EP=64</code> FP32 grad RS needs
+        ~4.4K tokens/GPU (26.7 ms/layer); <code>EP=64</code> BF16 grad RS needs ~3.3K (20.0 ms);
+        <code>EP=8</code> (NVL8) FP32 grad RS needs ~35.6K (213.3 ms). At 90 GB/s (800G class), all
+        thresholds halve.
+      </p>
+    </noscript>
+  </div>
+
+  <h3>Why eFSDP behaves differently from Pipeline Parallelism</h3>
+  <div class="compare">
+    <div class="compare-label">Pipeline Parallelism vs. Rack-Local EP + Cross-Rack eFSDP</div>
+    <div class="compare-grid">
+      <div>
+        <div class="compare-col-label"><a href="pipeline-parallelism.html#pp-vs-fsdp" style="color:inherit">Pipeline Parallelism (PP)</a></div>
+        <p style="margin:.3em 0; font-size:.92rem"><strong>Structural schedule bubbles.</strong> Under 1F1B with \(p\) stages and \(m\) microbatches, idle fraction is \((p-1)/(p-1+m)\) — 27%–75% at <code>PP=4</code> when RL steps have only 1–8 microbatches or variable shapes. Shrinking bubbles demands complex schedules (interleaved 1F1B, Zero-Bubble, DualPipe), extra memory, and stage-specific control flow across trainer, optimizer, and checkpoint code.</p>
+      </div>
+      <div>
+        <div class="compare-col-label"><a href="torch-distributed.html#fsdp" style="color:inherit">Cross-rack eFSDP</a></div>
+        <p style="margin:.3em 0; font-size:.92rem"><strong>Overlap-bound wait.</strong> Once local tokens/GPU exceeds \(T_\text{hide}\), steady-state RDMA wait shrinks to ~0, leaving only two unhideable edge collectives — the first layer's forward All-Gather and the last layer's backward Reduce-Scatter (a \(1/L\) tail, ~1.3% for \(L=78\)). Below \(T_\text{hide}\) (tiny RL batches or narrow NVLink domains on slow RDMA), communication stalls become directly exposed.</p>
+      </div>
+    </div>
+  </div>
+
   <!-- ════════════════════════ FRAMEWORKS ════════════════════════ -->
-  <h2 id="frameworks">9 · Framework support — where EP × TP actually runs</h2>
+  <h2 id="frameworks">11 · Framework support — where EP × TP actually runs</h2>
   <p>
     Everything above is framework-agnostic; support for it is not. The EP axis needs three things managed
     as first-class state: expert-sharded parameters with their own process groups, the dispatch/combine
@@ -823,7 +1424,7 @@ Node 1 / EP group B: {GPU 4, GPU 5, GPU 6, GPU 7}
       <div>
         <div class="compare-col-label">FSDP / FSDP2</div>
         <p style="margin:.3em 0; font-size:.92rem">FSDP is a DP-family <em>sharder</em> — the API itself has no EP concept: no expert process groups, no dispatch AlltoAll, no expert-sharded optimizer state. Wrapped around a stock MoE model, it shards expert weights over DP and every rank all-gathers the <em>full expert table</em> to compute its local tokens — the §3 arithmetic-intensity win never materializes, and AllGather traffic scales with total (not activated) expert parameters.</p>
-        <p style="margin:.3em 0; font-size:.92rem">EP <em>can</em> be assembled around FSDP: <a href="https://pytorch.org/blog/enabling-up-to-41-faster-pre-training-mxfp8-and-deepep-for-deepseek-v3-on-b200-with-torchtitan/">torchtitan composes an EP mesh axis (DTensor) with FSDP2 and TP</a> — the DeepSeek-V3 pre-training recipe — and <a href="https://pytorch.org/blog/training-moes/">MegaBlocks-style expert layers compose with FSDP/HSDP via DeviceMesh</a> (the DBRX lineage); DeepSpeed-MoE ships its own <code>ep_size</code> axis. In every such case the EP axis comes from <em>the MoE layer implementation plus an explicit mesh plan</em> — never from FSDP itself.</p>
+        <p style="margin:.3em 0; font-size:.92rem">EP <em>can</em> be assembled around FSDP: <a href="https://pytorch.org/blog/enabling-up-to-41-faster-pre-training-mxfp8-and-deepep-for-deepseek-v3-on-b200-with-torchtitan/">torchtitan composes an EP mesh axis (DTensor) with FSDP2 and TP</a> — the DeepSeek-V3 pre-training recipe — and <a href="https://pytorch.org/blog/training-moes/">MegaBlocks-style expert layers compose with FSDP/HSDP via DeviceMesh</a> (the DBRX lineage); DeepSpeed-MoE ships its own <code>ep_size</code> axis. PyTorch FSDP2's <code>shard_placement_fn</code> (returning <code>ShardPlacementResult</code> with a custom <code>FSDPMeshInfo</code>) or separate <code>DeviceMesh</code> submeshes is what expresses the §9 two-mesh dense-FSDP + expert-<code>eFSDP</code> layout (as in TorchTitan and Perplexity's talk-reported Lotus trainer). In every such case the EP axis comes from <em>the MoE layer implementation plus an explicit mesh plan</em> — never from FSDP itself.</p>
       </div>
     </div>
   </div>
@@ -845,7 +1446,7 @@ Node 1 / EP group B: {GPU 4, GPU 5, GPU 6, GPU 7}
   </div>
 
   <!-- ════════════════════════ SUMMARY ════════════════════════ -->
-  <h2 id="summary">10 · Summary</h2>
+  <h2 id="summary">12 · Summary</h2>
   <div class="summary-grid">
     <div class="summary-card">
       <div class="summary-card-label">The MoE change</div>
@@ -856,16 +1457,24 @@ Node 1 / EP group B: {GPU 4, GPU 5, GPU 6, GPU 7}
       <p>Replicate/permutate assignments, compute, return and combine. Logical payload is \(BKDb\) each way across the group; remote fraction, topology, and dispatcher determine wire traffic.</p>
     </div>
     <div class="summary-card">
-      <div class="summary-card-label">EP versus expert TP</div>
-      <p>EP distributes experts; TP splits their matrices. They can coexist. Evaluate resident state, token counts, kernel efficiency, and communication rather than assuming a universal bottleneck.</p>
+      <div class="summary-card-label">Fixed-budget EP vs. ETP</div>
+      <p>On a fixed NVLink budget (<code>EP=64</code> vs. <code>EP=16 × ETP=4</code>), ETP pools tokens to cut routing skew \(\lambda\) — but pays narrower GEMMs, \(\text{ETP}\times\) dispatch copies, higher activation memory, and extra sync. Less skew \(\ne\) faster step time. For dense layers, <code>CP × TP = G</code> similarly trades CP for TP rather than adding free parallelism.</p>
     </div>
     <div class="summary-card">
-      <div class="summary-card-label">EP tradeoffs</div>
-      <p>More EP reduces local expert storage but can increase fan-out and expose skew. Expected assignments are \(BK/E\) per expert and \(BK/EP\) per rank; \(EP\le E/K\) is not a general requirement.</p>
+      <div class="summary-card-label">EP tradeoffs &amp; padding skew</div>
+      <p>More EP shrinks local expert memory but can expose skew. Padded batches are disproportionately worse for MoE: identical pad tokens route deterministically to the same expert(s), spiking \(\lambda\) unless masked or removed via packed <code>cu_seqlens</code> execution.</p>
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Two meanings of group</div>
       <p>An EP group contains workers exchanging tokens. MAI local expert groups contain experts on one worker sharing a bounded execution budget. Capacity borrowing does not change expert identity.</p>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-label">Rack-local EP + cross-rack eFSDP</div>
+      <p>1T params at 18 B/param need 18 TB — past one GB200 NVL72 rack (~13.4 TB). Use two meshes: dense <code>(d_rep, fsdp, cp)</code> and expert <code>(e_fsdp, ep)</code> with <code>ep ≤ NVL</code>. Cross-rack <code>eFSDP</code> All-Gather reassembles full experts per rack so NVLink EP runs unchanged.</p>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-label">eFSDP overlap vs. PP</div>
+      <p>Per layer, <code>eFSDP</code> moves \(\le 2 W_\text{local} + G_\text{local}\) (FP32 grad RS doubles RS bytes vs. BF16). Unlike PP's structural schedule bubbles, <code>eFSDP</code> wait shrinks to ~0 once tokens/GPU clears \(T_\text{hide}\) (talk-reported ~4K–5K on 2-rack GB200 vs. ≥32K on B200 NVL8).</p>
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Framework support</div>
@@ -880,8 +1489,14 @@ Node 1 / EP group B: {GPU 4, GPU 5, GPU 6, GPU 7}
   <div class="xref">
     See <a href="../transformer/moe-routing.html#balance-scope">EP-local balancing →</a> for
     the training objective, <a href="../models/mistral-large-4.html#moe-training">Mistral's reported choices →</a>,
-    and
-    <a href="mfu.html">MFU →</a> for how to plug activated params into the global throughput formula.
+    <a href="mfu.html">MFU →</a> for how to plug activated params into the global throughput formula,
+    and <a href="../transformer/long-context-scaling.html#packing-loss">packing loss semantics →</a>.
+    Multi-rack <code>eFSDP</code>, padding-skew, and fixed-budget <code>ETP</code> derivations draw on
+    Lequn Chen's <a href="https://www.youtube.com/watch?v=HEF5Lo88FxI">AgentSys 2026 Lotus talk</a>
+    (<a href="https://lotus-agentsys-2026-11-17.pplx.app">slides</a>,
+    <a href="https://le.qun.ch/en/blog/2026/09/08/minimalism-parallelism/">minimalist parallelism post</a>;
+    talk-reported figures, code not yet open-sourced) and
+    <a href="https://docs.pytorch.org/docs/stable/distributed.fsdp.fully_shard.html">PyTorch FSDP2 docs</a>.
   </div>
 
 </div>
@@ -891,6 +1506,176 @@ Node 1 / EP group B: {GPU 4, GPU 5, GPU 6, GPU 7}
   &nbsp;·&nbsp; <a href="sequence-parallelism.html" style="color:inherit">← Sequence Parallelism</a>
   &nbsp;·&nbsp; <a href="../index.html" style="color:inherit">All notes</a>
 </footer>
+
+<script>
+(function () {
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  // Talk-reported GLM-5.2-scale illustrative parameters:
+  // W_local(EP=64) = 0.300 GB (BF16), F_eff = 2.0 PFLOP/s, C_tok = 12 GFLOP/tok.
+  function commBytesGB(ep, rsFactor, scale) {
+    return scale * (2 + rsFactor) * 0.3 * (64 / ep);
+  }
+  function tHideK(bw, ep, rsFactor, scale) {
+    return (commBytesGB(ep, rsFactor, scale) / bw) * (2000 / 12);
+  }
+
+  function drawPlot(canvas, cfg) {
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+    if (!cssW || !cssH) return;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const mL = 56, mR = 16, mT = 16, mB = 42;
+    const pw = cssW - mL - mR, ph = cssH - mT - mB;
+    const { xMin, xMax, yMin, yMax } = cfg;
+    const X = x => mL + (x - xMin) / (xMax - xMin) * pw;
+    const Y = y => mT + (yMax - y) / (yMax - yMin) * ph;
+
+    // Gridlines and tick labels
+    ctx.font = '11px Inter, sans-serif';
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = cssVar('--plot-grid');
+    ctx.fillStyle = cssVar('--plot-tick');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    cfg.xTicks.forEach(t => {
+      const px = X(t);
+      ctx.beginPath(); ctx.moveTo(px, mT); ctx.lineTo(px, mT + ph); ctx.stroke();
+      ctx.fillText(String(t), px, mT + ph + 6);
+    });
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    cfg.yTicks.forEach(t => {
+      const py = Y(t);
+      ctx.beginPath(); ctx.moveTo(mL, py); ctx.lineTo(mL + pw, py); ctx.stroke();
+      ctx.fillText(t + 'K', mL - 8, py);
+    });
+
+    // Plot frame axes (left and bottom)
+    ctx.strokeStyle = cssVar('--plot-axis');
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(mL, mT);
+    ctx.lineTo(mL, mT + ph);
+    ctx.lineTo(mL + pw, mT + ph);
+    ctx.stroke();
+
+    // Axis titles
+    ctx.fillStyle = cssVar('--plot-tick');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Effective RDMA bandwidth per GPU (GB/s)', mL + pw / 2, mT + ph + 24);
+    ctx.save();
+    ctx.translate(14, mT + ph / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Min tokens / GPU (K)', 0, 0);
+    ctx.restore();
+
+    // Clipped curves and active-bandwidth marker
+    ctx.save();
+    ctx.beginPath(); ctx.rect(mL, mT, pw, ph); ctx.clip();
+    ctx.lineJoin = 'round';
+
+    if (typeof cfg.markerX === 'number') {
+      const mx = X(cfg.markerX);
+      ctx.save();
+      ctx.strokeStyle = cssVar('--plot-axis');
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(mx, mT); ctx.lineTo(mx, mT + ph); ctx.stroke();
+      ctx.restore();
+    }
+
+    cfg.series.forEach(s => {
+      ctx.beginPath();
+      ctx.lineWidth = s.width || 2;
+      ctx.strokeStyle = cssVar(s.color);
+      ctx.setLineDash(s.dash || []);
+      const N = 260;
+      for (let i = 0; i <= N; i++) {
+        const x = xMin + (xMax - xMin) * i / N;
+        const px = X(x), py = Y(s.fn(x));
+        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+
+    if (typeof cfg.markerX === 'number') {
+      const mx = X(cfg.markerX);
+      cfg.series.forEach(s => {
+        if (!s.dot) return;
+        const my = Y(s.fn(cfg.markerX));
+        ctx.beginPath();
+        ctx.fillStyle = cssVar(s.color);
+        ctx.arc(mx, my, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = cssVar('--fig-bg');
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
+
+  const canvas = document.getElementById('plot-efsdp-overlap');
+  const bwInput = document.getElementById('efsdp-bw');
+  const bwVal = document.getElementById('efsdp-bw-val');
+  const racksSelect = document.getElementById('efsdp-racks');
+  const readout = document.getElementById('efsdp-readout');
+
+  function render() {
+    if (!canvas) return;
+    const bw = bwInput ? Number(bwInput.value) : 45;
+    const scale = racksSelect ? Number(racksSelect.value) : 1.0;
+    if (bwVal) bwVal.textContent = String(bw);
+
+    drawPlot(canvas, {
+      xMin: 30, xMax: 100, yMin: 0, yMax: 60,
+      xTicks: [30, 45, 60, 75, 90, 100],
+      yTicks: [0, 10, 20, 30, 40, 50, 60],
+      markerX: bw,
+      series: [
+        { fn: () => 16.384, color: '--plot-gray', width: 1.5, dash: [5, 4] },
+        { fn: x => tHideK(x, 8, 2, scale),  color: '--plot-amber',   width: 2.25, dot: true },
+        { fn: x => tHideK(x, 16, 2, scale), color: '--plot-violet',  width: 2.25, dot: true },
+        { fn: x => tHideK(x, 64, 2, scale), color: '--plot-teal',    width: 2.75, dot: true },
+        { fn: x => tHideK(x, 64, 1, scale), color: '--plot-teal-lt', width: 2.0,  dash: [5, 4], dot: true }
+      ]
+    });
+
+    if (readout) {
+      const t64fp32 = tHideK(bw, 64, 2, scale);
+      const ms64fp32 = commBytesGB(64, 2, scale) / bw * 1000;
+      const t64bf16 = tHideK(bw, 64, 1, scale);
+      const ms64bf16 = commBytesGB(64, 1, scale) / bw * 1000;
+      const t8fp32 = tHideK(bw, 8, 2, scale);
+      const ms8fp32 = commBytesGB(8, 2, scale) / bw * 1000;
+      readout.textContent =
+        'At ' + bw + ' GB/s:  ' +
+        'EP=64 FP32 RS = ' + t64fp32.toFixed(1) + 'K tok/GPU (' + ms64fp32.toFixed(1) + ' ms)  ·  ' +
+        'EP=64 BF16 RS = ' + t64bf16.toFixed(1) + 'K (' + ms64bf16.toFixed(1) + ' ms)  ·  ' +
+        'EP=8 FP32 RS = ' + t8fp32.toFixed(1) + 'K (' + ms8fp32.toFixed(1) + ' ms)';
+    }
+  }
+
+  if (bwInput) bwInput.addEventListener('input', render);
+  if (racksSelect) racksSelect.addEventListener('change', render);
+  render();
+
+  let raf;
+  window.addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); });
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq.addEventListener) mq.addEventListener('change', render);
+})();
+</script>
 
 </body>
 </html>
