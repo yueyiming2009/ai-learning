@@ -194,7 +194,8 @@
     .anim-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
     .anim-title { font-size: 0.78rem; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: 0.06em; }
     .anim-hint { font-size: 0.8rem; color: var(--muted); }
-    .anim-stage { background: var(--fig-bg); border-radius: 8px; padding: 16px; margin-bottom: 14px; overflow-x: auto; display: flex; justify-content: center; }
+    .anim-stage { background: var(--fig-bg); border-radius: 8px; padding: 16px; margin-bottom: 14px; overflow-x: auto; display: flex; }
+    #ring-svg { display: block; width: 100%; min-width: 360px; max-width: 560px; height: auto; flex-shrink: 0; margin: 0 auto; }
     .anim-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .anim-btn { background: var(--accent); color: var(--btn-fg); border: none; border-radius: 6px; padding: 7px 16px; font-family: inherit; font-size: 0.85rem; font-weight: 500; cursor: pointer; transition: background 0.15s, transform 0.1s; }
     .anim-btn:hover:not(:disabled) { background: var(--btn-hover); }
@@ -252,32 +253,56 @@
 
   <h3>Where activation memory lives in a transformer layer</h3>
   <p>
-    For a standard transformer layer with \(B\) sequences of length \(T\), hidden dimension \(D\), and
-    \(N\) attention heads of dimension \(H\) (so \(NH = D\)), the dominant activation tensors stored for
-    the backward pass are:
+    For a standard multi-head-attention layer with \(B\) sequences of length \(T\), hidden dimension
+    \(D\), and \(N\) attention heads of dimension \(H\) (so \(NH = D\)), consider this simplified
+    activation-memory budget for backward. Assume a \(4D\)-wide FFN, bf16 activations (2 bytes per
+    element), no activation sharding, and no activation checkpointing:
   </p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>Tensor</th><th>Shape</th><th>bf16 bytes</th><th>Scales with</th></tr></thead>
       <tbody>
-        <tr><td>Input to each sub-layer</td><td>\([B, T, D]\)</td><td>\(2BTD\)</td><td>T</td></tr>
+        <tr><td>Attention and FFN inputs</td><td>\(2 \times [B, T, D]\)</td><td>\(4BTD\)</td><td>T</td></tr>
         <tr><td>QKV projections</td><td>\(3 \times [B, T, D]\)</td><td>\(6BTD\)</td><td>T</td></tr>
-        <tr><td>Attention scores (per head)</td><td>\([B, N, T, T]\)</td><td>\(2BNT^2\)</td><td>T²</td></tr>
+        <tr><td>Full attention score matrix (all heads, without FlashAttention)</td><td>\([B, N, T, T]\)</td><td>\(2BNT^2\)</td><td>T²</td></tr>
         <tr><td>Attention output</td><td>\([B, T, D]\)</td><td>\(2BTD\)</td><td>T</td></tr>
         <tr><td>FFN intermediate</td><td>\([B, T, 4D]\)</td><td>\(8BTD\)</td><td>T</td></tr>
       </tbody>
     </table>
   </div>
   <p>
-    The attention score term \(2BNT^2\) is the canonical quadratic memory cost — FlashAttention eliminates
-    it by recomputing scores in tiles. But even without it, the linear terms sum to roughly \(20BTD\) bytes
-    per layer. At \(T = 128{,}000,\ B = 1,\ D = 8192\): one layer costs about 21 GB of activation memory —
-    more than a full A100 80 GB for just two layers, before weights and optimizer state.
+    Each query token has a score against every key token, giving \(T^2\) entries per head. The
+    \(2BNT^2\)-byte term represents one full bf16 attention matrix; a conventional implementation may
+    need additional buffers. <strong>FlashAttention avoids storing the full score or probability
+    matrix in GPU high-bandwidth memory.</strong> It computes tiles using running softmax statistics
+    in the forward pass and recomputes the needed tiles during backward. It removes the quadratic
+    stored intermediate, not the quadratic arithmetic of dense attention.
+  </p>
+  <p>
+    The remaining tensors store a fixed amount of information per token, rather than per token pair.
+    Under the assumptions above, their total is:
+    \[
+      M_{\text{linear}} \approx (4 + 6 + 2 + 8)BTD = 20BTD \text{ bytes per layer}.
+    \]
+    The coefficient 20 is an illustrative estimate, not a universal constant: GQA, gated FFNs,
+    implementation-specific saved tensors, and activation checkpointing change the memory budget.
+  </p>
+  <p>
+    At \(T = 128{,}000,\ B = 1,\ D = 8192\), just one bf16 tensor of shape \([B,T,D]\) occupies about
+    2.1 GB. The ten tensor-equivalents in this linear budget therefore occupy:
+    \[
+      20 \times 1 \times 128{,}000 \times 8192
+      = 20{,}971{,}520{,}000 \text{ bytes}
+      \approx 21 \text{ GB per layer}.
+    \]
+    Two layers require about 42 GB (39 GiB) of these activations — already a substantial fraction of
+    an A100 80 GB GPU, before weights, gradients, optimizer state, and other buffers.
   </p>
   <div class="result">
     <div class="result-label">The long-context problem</div>
     Even with FlashAttention removing the \(T^2\) term, activation memory grows as \(O(BTD)\) per layer —
-    linear in sequence length. At 128k tokens it dominates everything else.
+    linear in sequence length. At 128k tokens, saved activations can still exhaust GPU memory;
+    removing the quadratic attention matrix does not remove the need to shard or recompute activations.
   </div>
   <p>
     TP shards the weights but <em>replicates</em> the sequence: every TP rank holds all \(T\) tokens of the
@@ -357,60 +382,213 @@
 
   <h3>The core idea</h3>
   <p>
-    Partition the \(T\) tokens across \(CP\) ranks: rank \(r\) holds tokens \([rT/CP,\ (r+1)T/CP)\) for both
-    queries and keys/values. Computing attention for rank \(r\)'s query chunk requires the keys and values
-    from <em>all</em> \(CP\) ranks — but instead of an AllGather (which would bring all K,V to every rank),
-    ranks pass K,V chunks around a ring while computing locally.
+    A <strong>CP rank</strong> is one worker in the context-parallel group, typically one GPU.
+    These ranks process different token chunks of the <em>same sequence, in the same layer</em> —
+    they are not different layers or independent examples. Let \(L = T/CP\), assuming equal chunks:
+    rank \(r\) owns positions \([rL,\ (r+1)L)\) and forms their \(Q_r,K_r,V_r\).
+    Start with dense, unmasked multi-head attention; causal masking is covered below.
+  </p>
+  <p>
+    Rank \(r\) is responsible for the output \(O_r\) of its query tokens:
+    \[
+      O_r = \operatorname{softmax}\!\left(
+        \frac{Q_r [K_0;\ldots;K_{CP-1}]^\top}{\sqrt{H}}
+      \right)[V_0;\ldots;V_{CP-1}].
+    \]
+    Here \([\,;\,]\) concatenates along the token axis, and softmax normalizes over <em>all key
+    positions</em>, separately for each query and head. This equation describes the desired result;
+    the ring never needs to materialize the concatenated K,V tensors.
+    <strong>Q and the output accumulator stay on their owning rank; K,V blocks visit that rank.</strong>
   </p>
 
   <div class="step">
-    <div class="step-label">Ring Attention — one layer, CP ranks</div>
+    <div class="step-label">Ring Attention — one layer's forward attention, CP ranks</div>
     <ol style="margin:.4em 0; font-size:.92rem">
-      <li>Each rank starts with its local Q, K, V chunk: shapes \([B, T/CP, N, H]\).</li>
-      <li>In step \(s\) of \(CP\) steps: rank \(r\) computes \(\text{Attn}(Q_r, K_{(r-s)\%CP}, V_{(r-s)\%CP})\) and simultaneously sends its current K,V to rank \((r+1)\%CP\), receiving from rank \((r-1)\%CP\).</li>
-      <li>After \(CP\) steps, each rank has accumulated the full attention output for its query chunk by running a numerically stable online softmax across all \(CP\) key chunks.</li>
+      <li><strong>Initialize locally.</strong> Each rank starts with Q, K, V of shape
+        \([B,L,N,H]\) and an empty online-softmax accumulator for each local query and head.</li>
+      <li><strong>Compute and merge.</strong> In round \(s=0,\ldots,CP-1\), rank \(r\) uses
+        block \(j=(r-s)\bmod CP\). It computes scores \(Q_rK_j^\top/\sqrt{H}\) and folds the
+        corresponding weighted values into its <em>local</em> running softmax state.
+        This is not a sum of independently normalized attention outputs.</li>
+      <li><strong>Forward the current block.</strong> Except in the last round, send the K,V block
+        currently being used to rank \((r+1)\bmod CP\), and receive the next block from
+        \((r-1)\bmod CP\). The send/receive can overlap this round's computation, with a separate
+        receive buffer; wait for compute and communication to finish before reusing buffers.</li>
+      <li><strong>Finish locally.</strong> After \(CP\) compute rounds and \(CP-1\) exchanges, normalize
+        the accumulated weighted sum to obtain \(O_r[B,L,N,H]\). No CP AllReduce of \(O_r\) is needed:
+        different ranks own different query rows, not partial sums of the same output rows.</li>
     </ol>
   </div>
 
+  <h3>Why send to the next rank and receive from the previous one?</h3>
   <p>
-    The ring topology means each rank sends its K,V chunk exactly \(CP - 1\) times. The total bytes sent per
-    rank is \((CP-1) \times 2 \times (B \times T/CP \times D)\) (K and V together, in bf16). Summing over
-    the ring:
+    <strong>A block is finished for your queries, not for everyone else's.</strong> After rank 0 uses
+    \(K_0,V_0\) with \(Q_0\), rank 1 still needs that same block with \(Q_1\), then rank 2 with \(Q_2\),
+    and so on. Meanwhile rank 0 needs other blocks for its own queries. Sending forward serves the
+    next rank's missing work; receiving from behind supplies your missing work. All ranks do this
+    concurrently.
+  </p>
+  <p>
+    Crucially, <strong>“current K,V” does not always mean “my original K,V.”</strong> On the first
+    exchange rank \(r\) sends \(K_r,V_r\); on the next exchange it forwards the block received from
+    its previous neighbor. For example, rank 0 sends KV0 to rank 1 and receives KV3 from rank 3;
+    next it forwards KV3 to rank 1 and receives KV2 from rank 3.
+    Neighbors stay fixed while the block in the working buffer changes. “Next” and “previous” are a consistent
+    routing convention, not a mathematical requirement — reversing the ring also works.
+    A send transmits a copy; it does not delete the source tensor or transfer ownership of its tokens.
+  </p>
+  <p>
+    An AllGather could deliver the same K,V data, but would retain the full sequence's K,V on every
+    rank. The ring consumes one visiting block at a time, keeping local Q/output state plus a bounded
+    number of K,V buffers. Each block reaches every rank in \(CP-1\) hops; it does not need a final hop
+    home to finish forward attention. The main benefit is <strong>bounded working memory and
+    communication/compute overlap</strong>, not eliminating the need to see remote K,V.
+  </p>
+
+  <h3>CP=4: follow the blocks, keep the queries fixed</h3>
+  <p>
+    The ring direction is \(0\to1\to2\to3\to0\). Each cell shows the K,V block that a rank
+    merges with its own Q in that round. A block visits all four ranks; each rank sees all four blocks.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Compute round</th><th>Rank 0 · Q0</th><th>Rank 1 · Q1</th><th>Rank 2 · Q2</th><th>Rank 3 · Q3</th></tr></thead>
+      <tbody>
+        <tr><td>0 · local blocks</td><td>KV0</td><td>KV1</td><td>KV2</td><td>KV3</td></tr>
+        <tr><td>1 · after 1 exchange</td><td>KV3</td><td>KV0</td><td>KV1</td><td>KV2</td></tr>
+        <tr><td>2 · after 2 exchanges</td><td>KV2</td><td>KV3</td><td>KV0</td><td>KV1</td></tr>
+        <tr><td>3 · after 3 exchanges</td><td>KV1</td><td>KV2</td><td>KV3</td><td>KV0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    For example, rank 2's accumulator covers blocks \(\{2\}\), then \(\{2,1\}\), then
+    \(\{2,1,0\}\), then \(\{2,1,0,3\}\). Its Q2 never moves, and neither does its running
+    accumulator. Its final O2 contains attention outputs for <em>only rank 2's query tokens</em>,
+    but those outputs incorporate keys and values from the whole sequence.
+  </p>
+
+  <h3>What exactly does each rank accumulate?</h3>
+  <p>
+    Consider one query vector \(q\) in one head on rank \(r\), with score
+    \(z_t=q^\top k_t/\sqrt{H}\). Its desired output is a single globally normalized weighted average:
+    \[
+      o = \frac{\sum_t e^{z_t}v_t}{\sum_t e^{z_t}}.
+    \]
+    The numerator and denominator can be built block by block. To avoid overflow, keep three running
+    quantities over the key positions \(A\) seen so far:
+    \[
+      m=\max_{t\in A}z_t,\qquad
+      \ell=\sum_{t\in A}e^{z_t-m},\qquad
+      u=\sum_{t\in A}e^{z_t-m}v_t.
+    \]
+    \(m\) and \(\ell\) are scalars per query/head; \(u\) is an \(H\)-dimensional weighted-value
+    vector. None is sent around the ring.
+  </p>
+  <div class="step">
+    <div class="step-label">Merge one arriving K,V block into the local state</div>
+    <p>
+      Initialize \(m=-\infty,\ \ell=0,\ u=0\). For the current block's allowed key positions \(J\),
+      compute their scores and update:
+    </p>
+    \[
+      \begin{aligned}
+        m' &amp;= \max\!\left(m,\max_{t\in J}z_t\right),\qquad \alpha=e^{m-m'},\\
+        \ell' &amp;= \alpha\ell+\sum_{t\in J}e^{z_t-m'},\\
+        u' &amp;= \alpha u+\sum_{t\in J}e^{z_t-m'}v_t.
+      \end{aligned}
+    \]
+    <p>
+      Replace \((m,\ell,u)\) with \((m',\ell',u')\) after each block. If the maximum increases,
+      \(\alpha\) rescales <em>both</em> old sums to the new exponential scale; it does not discard
+      earlier blocks. For the first nonempty block \(\alpha=0\). Skip an entirely masked block for
+      that query, leaving its state unchanged.
+    </p>
+    <p>
+      After all blocks, \(o=u/\ell\). Apply this independently to every local query/head to obtain
+      \(O_r\). It is the same dense attention mathematically, up to floating-point rounding;
+      processing blocks in ring order does not approximate or truncate the context.
+    </p>
+  </div>
+  <p>
+    The running state summarizes old blocks, so their score matrices need not be saved for forward
+    accumulation. In practice, FlashAttention tiles the block computation rather than storing even
+    the whole \(L\times L\) score block. This is the
+    <a href="../inference/flash-attention.html#online-softmax" style="color:var(--accent)">same online-softmax recurrence</a>
+    applied across GPUs' blocks; the formulation here keeps an unnormalized \(u\) until the final
+    division, while an equivalent implementation can maintain a normalized running output.
+  </p>
+  <div class="compare">
+    <div class="compare-label">Why not add or average per-block attention outputs?</div>
+    <p>
+      Take one query and two blocks, each with one key. The scores are \(0\) and \(\ln 3\), and the
+      scalar values are \(2\) and \(10\). Attention computed separately in each one-key block returns
+      \(2\) and \(10\). Adding gives \(12\); averaging gives \(6\). Neither is the correct output:
+      \[
+        o=\frac{e^0\cdot2+e^{\ln3}\cdot10}{e^0+e^{\ln3}}
+          =\frac{2+30}{1+3}=8.
+      \]
+      After the first block, \((m,\ell,u)=(0,1,2)\). The second raises \(m\) to \(\ln3\), so
+      \(\alpha=1/3\), \(\ell'=1/3+1=4/3\), and \(u'=2/3+10=32/3\). Dividing gives \(8\):
+      the old contribution is reweighted correctly, not blindly added.
+    </p>
+  </div>
+
+  <h3>Communication cost of the forward ring</h3>
+  <p>
+    Each rank sends \(CP-1\) blocks in total — its own first, then blocks it forwards — and receives
+    \(CP-1\) blocks. For the multi-head case \(D=NH\), each exchange sends
+    \(2 \times BL D\) elements (K and V), each occupying 2 bytes in bf16:
   </p>
   <div class="result">
     \[
-      \text{Ring Attention comm per layer} = 2(CP-1) \cdot \frac{B \cdot T \cdot D}{CP} \cdot \frac{1}{\text{rank}}
-      \approx 2BTD \text{ bytes/rank for large } CP
+      \text{Forward bytes sent per rank}
+      = (CP-1)\times 2\times\frac{BTD}{CP}\times 2
+      = 4BTD\frac{CP-1}{CP}.
     \]
   </div>
   <p>
-    This is comparable in volume to one TP AllReduce (\(2BTD\) bytes), but the ring is pipelined: the P2P
-    sends overlap with the local attention computation, hiding most of the latency if the attention GEMM
-    is long enough.
+    This approaches \(4BTD\) bytes sent per rank for large CP; received bytes are the same. Counting
+    send plus receive doubles that number. For GQA, replace \(D\) here with \(N_{\mathrm{KV}}H\),
+    the width of one K or V tensor. This is a <em>forward-only</em> count, not forward plus backward.
+    Pipelined P2P transfers can be hidden by local attention computation when a block provides enough
+    work; short blocks or slow links can leave communication exposed.
   </p>
 
   <h3>Causal masking</h3>
   <p>
-    For causal (autoregressive) attention, rank \(r\) only attends to positions \(\le r \cdot T/CP\) from
-    ranks that precede it in sequence order. When rank \(r\) receives a K,V chunk from a rank with a
-    <em>higher</em> sequence index, it applies a zero mask to those positions. This roughly halves the
-    effective compute for the upper triangle — implementations like FlashAttention-Ring handle this by
-    tracking which chunks are causal vs. non-causal and skipping the masked upper half.
+    Causality depends on <strong>token positions, not arrival order</strong>. For a local query at
+    global position \(i=rL+a\), only keys at positions \(t\le i\) are allowed.
+    With the contiguous chunks used above, a block from rank \(j&lt;r\) is fully visible;
+    block \(j=r\) needs a triangular mask within the chunk; block \(j&gt;r\) is entirely future
+    context and contributes nothing. Masked scores are excluded from both sums (equivalently,
+    set to \(-\infty\) before softmax), not set to zero as logits.
+  </p>
+  <p>
+    In the simple fixed ring above, ranks still execute the scheduled sends/receives even for
+    locally masked blocks. <strong>Skipping local math does not cancel the agreed communication
+    schedule</strong>: a neighbor may be waiting for that message. Optimized causal schedules can
+    prune unnecessary traffic, but all ranks must agree on the modified routing.
+    Causal attention has roughly half the token-pair work of unmasked attention, but contiguous
+    chunks give later ranks more work; optimized layouts such as zigzag sharding balance this load.
   </p>
 
   <div class="anim-widget">
     <div class="anim-header">
-      <span class="anim-title">▸ Ring Attention — CP=4, one step</span>
-      <span class="anim-hint">Each rank computes attention against one K,V chunk per step while passing its chunk to the right.</span>
+      <span class="anim-title">▸ Ring Attention — CP=4, full forward pass</span>
+      <span class="anim-hint">Unmasked example. Each click merges the current block, then passes it onward unless it was the final round. In practice, compute and transfer can overlap.</span>
     </div>
     <div class="anim-stage">
-      <svg id="ring-svg" viewBox="0 0 560 220" width="560" height="220" role="img" aria-label="Ring attention step"></svg>
+      <svg id="ring-svg" viewBox="0 0 560 340" width="560" height="340" role="img" aria-label="Four ranks keep queries and accumulators local while KV blocks rotate"></svg>
     </div>
     <div class="anim-controls">
-      <button class="anim-btn" id="ring-step">Step ▸</button>
+      <button class="anim-btn" id="ring-step">Merge + pass KV ▸</button>
       <button class="anim-btn anim-btn-ghost" id="ring-reset">↻ Reset</button>
-      <span class="anim-step-label" id="ring-status">Step 0/4: each rank holds its own K,V chunk.</span>
+      <span class="anim-step-label" id="ring-status" role="status" aria-live="polite">0/4 rounds complete: local K,V ready; accumulators empty.</span>
     </div>
+    <p class="anim-hint">Q and running state stay on the labeled rank. KV labels show the current buffer;
+      “merged” counts the blocks already folded into local softmax state. Arrows show the next exchange.
+      The fourth click merges the last block without sending it home.</p>
   </div>
 
   <!-- ════════════════════════ ULYSSES ════════════════════════ -->
@@ -480,7 +658,7 @@
         <tr>
           <td><strong>Comm volume</strong> (per layer, per rank)</td>
           <td>\(\approx 4BTD / |X|\) — same as TP AllReduce</td>
-          <td>\(\approx 2BTD\) — one full-sequence K,V pass</td>
+          <td>\(4BTD(CP-1)/CP\) bytes sent — bf16 MHA, forward only; same bytes received</td>
           <td>\(\approx 2BTD\) — two AlltoAll, same total</td>
         </tr>
         <tr>
@@ -496,10 +674,10 @@
           <td>≤ head count \(N\) (or KV heads for GQA)</td>
         </tr>
         <tr>
-          <td><strong>Memory reduction</strong></td>
-          <td>\(1/|X|\) between layers</td>
-          <td>\(1/CP\) everywhere (Q, K, V, O all sharded)</td>
-          <td>\(1/SP\) for Q, K, V; full-T in attention</td>
+          <td><strong>Per-rank activation memory</strong> (fraction of unsharded baseline)</td>
+          <td>\(1/|X|\) for sequence-sharded activations between collectives</td>
+          <td>\(1/CP\) for Q, K, V, O; additional communication buffers</td>
+          <td>\(1/SP\) for Q, K, V, O; full T but only \(N/SP\) heads during attention</td>
         </tr>
         <tr>
           <td><strong>FlashAttention compatible?</strong></td>
@@ -522,6 +700,13 @@
       </tbody>
     </table>
   </div>
+
+  <p>
+    The activation-memory fractions describe <strong>memory remaining, not memory saved</strong>:
+    \(1/P\) retained means a \(1-1/P\) reduction. For example, four-way sharding retains 25% of the
+    specified tensor storage per rank, saving 75%. These are not total GPU-memory ratios; weights,
+    optimizer state, and implementation-specific buffers must be accounted for separately.
+  </p>
 
   <div class="note">
     Megatron-SP and ring attention / Ulysses are not mutually exclusive. Production runs often combine
@@ -570,7 +755,7 @@ tp_group = mesh["tp"].get_group()    # Megatron TP AllReduce (+ Megatron-SP Redu
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Ring Attention</div>
-      <p>K,V chunks rotate around a CP ring while queries compute locally. Pipelined with attention compute. Unlimited CP degree; needs ring-aware FlashAttention and causal-mask handling.</p>
+      <p>Q and online-softmax state stay local; current K,V blocks are forwarded around the ring. CP compute rounds, CP−1 exchanges. Exact attention without gathering full K,V; causal masks use global token positions.</p>
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Ulysses</div>
@@ -614,7 +799,7 @@ tp_group = mesh["tp"].get_group()    # Megatron TP AllReduce (+ Megatron-SP Redu
   let step = 0;
 
   // ranks arranged in a circle
-  const cx = 280, cy = 110, radius = 80;
+  const cx = 280, cy = 170, radius = 105;
   const angles = [270, 0, 90, 180]; // top, right, bottom, left
   const positions = angles.map(a => ({
     x: cx + radius * Math.cos(a * Math.PI / 180),
@@ -646,7 +831,7 @@ tp_group = mesh["tp"].get_group()    # Megatron TP AllReduce (+ Megatron-SP Redu
     const dx = x2 - x1, dy = y2 - y1;
     const len = Math.sqrt(dx*dx + dy*dy);
     const ux = dx/len, uy = dy/len;
-    const offset = 22;
+    const offset = 43;
     const ax = x1 + ux*offset, ay = y1 + uy*offset;
     const bx = x2 - ux*offset, by = y2 - uy*offset;
     const line = document.createElementNS(SVGNS, 'line');
@@ -659,6 +844,10 @@ tp_group = mesh["tp"].get_group()    # Megatron TP AllReduce (+ Megatron-SP Redu
 
   function draw() {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
+    // The final compute round does not rotate KV back to its original owner.
+    const round = Math.min(step, CP - 1);
+    const done = step === CP;
+    const willExchange = step < CP - 1;
 
     // arrowhead marker
     const defs = document.createElementNS(SVGNS, 'defs');
@@ -675,50 +864,61 @@ tp_group = mesh["tp"].get_group()    # Megatron TP AllReduce (+ Megatron-SP Redu
     svg.appendChild(defs);
 
     // title
-    txt(280, 14, `Step ${step} of ${CP}: computing attention against K,V chunk ${step > 0 ? kvOwner(0, step-1) : 0}`, {font: '500 11px Inter', fill: cssVar('--muted')});
+    txt(280, 12, done ? 'Complete: all four KV blocks merged on each rank'
+      : `Ready for round ${round}: ${step}/${CP} blocks already merged`,
+      {font: '500 11px Inter', fill: cssVar('--muted')});
 
     // draw ranks
     for (let r = 0; r < CP; r++) {
       const p = positions[r];
-      const kv = kvOwner(r, step);
+      const kv = kvOwner(r, round);
       const isProcessing = step > 0;
       const fill = isProcessing ? cssVar('--svg-node-active-bg') : cssVar('--accent-light');
       const stroke = isProcessing ? cssVar('--svg-blue') : cssVar('--accent');
-      circle(p.x, p.y, 24, fill, stroke);
-      txt(p.x, p.y - 8, `GPU ${r}`, {font: '600 10px Inter', fill: cssVar('--ink')});
-      txt(p.x, p.y + 5, `Q${r}`, {font: '600 10px Inter', fill: cssVar('--svg-q')});
-      txt(p.x, p.y + 17, `KV${kv}`, {font: '600 9px Inter', fill: step > 0 ? cssVar('--svg-kv-moved') : cssVar('--code-fg')});
+      circle(p.x, p.y, 40, fill, stroke);
+      txt(p.x, p.y - 23, `Rank ${r}`, {font: '600 11px Inter', fill: cssVar('--ink')});
+      txt(p.x, p.y - 8, `Q${r} stays`, {font: '600 10px Inter', fill: cssVar('--svg-q')});
+      txt(p.x, p.y + 8, `KV${kv}`, {font: '600 11px Inter', fill: step > 0 ? cssVar('--svg-kv-moved') : cssVar('--code-fg')});
+      txt(p.x, p.y + 24, done ? `O${r} ready` : `${step}/${CP} merged`,
+        {font: '500 9px Inter', fill: done ? cssVar('--result-fg') : cssVar('--muted')});
     }
+    txt(280, 157, 'Q + state stay', {font: '600 11px Inter', fill: cssVar('--svg-q')});
+    txt(280, 181, 'Only KV moves', {font: '500 10px Inter', fill: cssVar('--svg-kv-moved')});
 
     // draw ring arrows (send direction: clockwise, rank r → r+1)
-    if (step < CP) {
+    if (willExchange) {
       for (let r = 0; r < CP; r++) {
         const from = positions[r];
         const to = positions[(r + 1) % CP];
         arrow(from.x, from.y, to.x, to.y, cssVar('--svg-arrow'));
       }
-      txt(280, 200, 'KV chunks passing clockwise while attention computes locally', {font: '500 10px Inter', fill: cssVar('--muted')});
-    } else {
-      txt(280, 200, 'All steps complete — each GPU has accumulated the full attention output for its Q chunk.', {font: '500 10px Inter', fill: cssVar('--result-fg')});
     }
+    txt(280, 330, done ? '4 compute rounds, 3 exchanges. Each output stays with its queries.'
+      : willExchange ? 'Next: merge this KV block and pass it clockwise.'
+      : 'Last round: merge this KV block. No further exchange.',
+      {font: '500 10px Inter', fill: done ? cssVar('--result-fg') : cssVar('--muted')});
+
+    stepBtn.disabled = done;
+    stepBtn.textContent = done ? 'Complete' : willExchange ? 'Merge + pass KV ▸' : 'Merge final KV ▸';
+    if (done) {
+      status.textContent = 'Done: each rank has its own full output after 4 compute rounds and 3 exchanges.';
+    } else if (step === 0) {
+      status.textContent = '0/4 rounds complete: local K,V ready; accumulators empty.';
+    } else {
+      const merged = Array.from({length: step}, (_, s) => `KV${kvOwner(0, s)}`).join(', ');
+      status.textContent = `${step}/4 rounds complete. Rank 0 merged ${merged}; KV${kvOwner(0, round)} is next.`;
+    }
+    svg.setAttribute('aria-label', status.textContent);
   }
 
   stepBtn.addEventListener('click', () => {
     if (step < CP) {
       step++;
       draw();
-      if (step === CP) {
-        stepBtn.disabled = true;
-        status.textContent = `Done: each rank accumulated attention output over all ${CP} K,V chunks.`;
-      } else {
-        status.textContent = `Step ${step}/${CP}: each rank receives K,V chunk ${kvOwner(0, step)} and computes.`;
-      }
     }
   });
   resetBtn.addEventListener('click', () => {
     step = 0;
-    stepBtn.disabled = false;
-    status.textContent = 'Step 0/4: each rank holds its own K,V chunk.';
     draw();
   });
   draw();
