@@ -299,24 +299,6 @@
       margin-bottom: 6px;
     }
 
-    /* ── Plain-English read box ──────────────── */
-    .read {
-      background: var(--accent-light);
-      border: 1px solid var(--indigo-border);
-      border-radius: 8px;
-      padding: 14px 18px;
-      margin: 1.2em 0;
-    }
-    .read-label {
-      font-size: 0.78rem;
-      font-weight: 600;
-      color: var(--accent);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 6px;
-    }
-    .read p { margin: 0.3em 0; }
-
     /* ── Summary card ────────────────────────── */
     .summary-grid {
       display: grid;
@@ -398,7 +380,6 @@
     <a href="../index.html#foundations-loss-functions" style="border-right: 1px solid var(--border); padding-right: 12px; margin-right: 4px;" title="Back to Deep Learning Foundations › Loss Functions">↑ Foundations · Loss Functions</a>
     <a href="#notation">Notation</a>
     <a href="#definition">Definition</a>
-    <a href="#branching">Branching factor</a>
     <a href="#curve">Loss → PPL</a>
     <a href="#example">Worked example</a>
     <a href="#two">Two perplexities</a>
@@ -418,7 +399,7 @@
 
 <div class="page-wrap">
 
-  <p>Perplexity is the number everyone quotes when they talk about how good a language model is, and it is nothing more than the training loss with an \(\exp\) wrapped around it. That makes it trivial to compute and easy to misuse: the exponentiation turns a loss into an interpretable "effective vocabulary size," but the per-token normalization hiding inside it silently depends on the tokenizer, the eval corpus, and the context length. Two perplexity numbers are comparable only when all three agree.</p>
+  <p>Perplexity is just the loss, exponentiated: \(\mathrm{PPL} = e^{\mathcal{L}}\). Read it as a count: a perplexity of 12 means the model is as unsure as if it were picking uniformly among 12 tokens. It is easy to compute and easy to misuse — its value depends on the tokenizer, the eval corpus, and the context length, so two perplexities are comparable only when all three match.</p>
 
   <h2 id="notation">Notation</h2>
   <div class="table-wrap">
@@ -427,10 +408,11 @@
       <tr><td>\(x_{1:T}\)</td><td>A token sequence of length \(T\)</td></tr>
       <tr><td>\(p_\theta(x_t \mid x_{&lt;t})\)</td><td>Model's conditional probability of the observed token at position \(t\)</td></tr>
       <tr><td>\(p_t\)</td><td>Shorthand for \(p_\theta(x_t \mid x_{&lt;t})\)</td></tr>
-      <tr><td>\(\mathcal{L}\)</td><td>Mean cross-entropy loss in <strong>nats</strong> per token</td></tr>
+      <tr><td>\(\mathcal{L}\)</td><td>Mean cross-entropy loss in <a href="#units"><strong>nats</strong></a> per token</td></tr>
       <tr><td>\(\mathrm{PPL}\)</td><td>Perplexity</td></tr>
       <tr><td>\(V\)</td><td>Vocabulary size</td></tr>
-      <tr><td>\(H(p)\)</td><td>Entropy of \(p\); \(H(p,q)\) is the cross entropy of \(q\) under \(p\)</td></tr>
+      <tr><td>\(H(p)\)</td><td>Entropy of \(p\): \(H(p) = -\sum_v p(v)\log p(v)\)</td></tr>
+      <tr><td>\(H(p,q)\)</td><td>Cross entropy of \(q\) under \(p\): \(H(p,q) = -\sum_v p(v)\log q(v)\)</td></tr>
       <tr><td>\(B\)</td><td>Number of bytes in the underlying text</td></tr>
     </table>
   </div>
@@ -440,53 +422,35 @@
   \[
     \mathcal{L} = -\frac{1}{T}\sum_{t=1}^{T} \log p_\theta(x_t \mid x_{&lt;t})
   \]
-  <p>Perplexity is defined as the exponential of that number. Written out in full, it is the reciprocal of the <strong>geometric mean</strong> of the per-token conditional probabilities:</p>
+  <p>Here \(\log\) is the natural log, so \(\mathcal{L}\) is measured in <strong>nats</strong>, the base-\(e\) counterpart of bits (\(1\,\text{nat} = 1/\ln 2 \approx 1.44\,\text{bits}\); see §5). This is also exactly the <a href="cross-entropy.html">cross-entropy</a> loss LLMs train on: with a one-hot next-token target \(q\), the cross entropy \(-\sum_v q(v)\log p_\theta(v)\) keeps only the true token's term, \(-\log p_t\). (<code>F.cross_entropy</code> is literally <code>log_softmax</code> followed by <code>nll_loss</code>.) The two names differ only with soft targets, such as label smoothing or distillation.</p>
+
+  <p>Perplexity is \(e^{\mathcal{L}}\). The \(\exp\) is there to undo the \(\log\): \(\mathcal{L}\) is an average <em>log</em>-probability, and exponentiating turns it back into a probability you can read. The model gives the whole sequence probability \(p_1 p_2 \cdots p_T\). If it had given <em>every</em> token the same probability \(\bar p\), what \(\bar p\) would produce that same total?</p>
+  \[
+    \bar p^{\,T} = \prod_{t=1}^{T} p_t
+    \quad\Longrightarrow\quad
+    \log \bar p = \frac{1}{T}\sum_{t=1}^{T}\log p_t = -\mathcal{L}
+    \quad\Longrightarrow\quad
+    \bar p = e^{-\mathcal{L}}
+  \]
+  <p>So \(\bar p\) is the model's typical probability for the true token — the <strong>geometric mean</strong> of the \(p_t\). Perplexity flips it into a count of options, so that <strong>lower is better</strong>:</p>
 
   <div class="result">
     <div class="result-label">Perplexity</div>
     \[
-      \mathrm{PPL}(x_{1:T}) \;=\; \exp(\mathcal{L}) \;=\; \left(\prod_{t=1}^{T} p_t\right)^{\!-1/T} \;=\; \sqrt[T]{\prod_{t=1}^{T}\frac{1}{p_t}}
+      \begin{aligned}
+        \bar p &= \left(p_1 p_2 \cdots p_T\right)^{1/T} = e^{-\mathcal{L}} \\
+        \mathrm{PPL} &= 1/\bar p = e^{\mathcal{L}}
+      \end{aligned}
     \]
   </div>
 
-  <p>The three forms are the same object. The middle one is worth staring at: the probability the model assigns to the whole sequence is a <em>product</em>, so the natural "average per-token probability" is a geometric mean, not an arithmetic one. Perplexity inverts it so that <strong>lower is better</strong>.</p>
-
-  <div class="read">
-    <div class="read-label">In plain English</div>
-    <p>"On average — in the multiplicative sense — the model gave the true token a probability of \(1/\mathrm{PPL}\). A perplexity of 20 means the model was assigning roughly 1-in-20 odds to what actually came next."</p>
-  </div>
+  <p>Why is \(1/\bar p\) a count? Take the maximally ignorant model, which spreads its mass uniformly over all \(V\) tokens: every \(p_t = 1/V\), so \(\bar p = 1/V\) and \(\mathrm{PPL} = V\). Uniform guessing over \(V\) options has perplexity exactly \(V\), and that fixes the units of the whole scale. Perplexity answers <strong>"how large would a uniform vocabulary have to be to make the model this confused?"</strong> A perplexity of 12 means the model gave the true token roughly 1-in-12 odds on average — as uncertain as someone picking uniformly among 12 equally likely options, even though it is really spreading a skewed distribution over 128,000 of them. This quantity is the <em>effective branching factor</em>, and it is why perplexity feels more interpretable than a raw loss of \(2.48\).</p>
 
   <div class="note">
-    Because it is a geometric mean, perplexity is dominated by the model's <em>worst</em> predictions. One token given probability \(10^{-6}\) contributes \(13.8\) nats to the sum, which no amount of confident correctness elsewhere cheaply cancels. An arithmetic mean of probabilities would let a single catastrophic miss hide; the geometric mean will not. §4 shows this numerically.
+    Because it is a geometric mean, perplexity is dominated by the model's <em>worst</em> predictions. One token given probability \(10^{-6}\) contributes \(-\ln 10^{-6} \approx 13.8\) nats to the sum, which no amount of confident correctness elsewhere cheaply cancels. An arithmetic mean of probabilities would let a single catastrophic miss hide; the geometric mean will not. §3 shows this numerically.
   </div>
 
-  <h2 id="branching">2. Why exponentiate: the effective branching factor</h2>
-  <p>The \(\exp\) is not cosmetic — it converts nats into a <em>count of choices</em>. The reason is a single special case.</p>
-
-  <p>Suppose the model is maximally ignorant and spreads its mass uniformly over all \(V\) tokens, so \(p_t = 1/V\) at every position. Then</p>
-  \[
-    \mathcal{L} = -\frac{1}{T}\sum_{t=1}^T \log\frac{1}{V} = \log V,
-    \qquad
-    \mathrm{PPL} = e^{\log V} = V .
-  \]
-  <p>Uniform guessing over \(V\) options has perplexity exactly \(V\). This fixes the units of the whole scale: perplexity answers <strong>"how large would a uniform vocabulary have to be to make the model this confused?"</strong> A perplexity of 12 means the model is as uncertain as someone picking uniformly among 12 equally likely options — even though it is really spreading a skewed distribution over 128,000 of them. This quantity is the <em>effective branching factor</em>, and it is why perplexity feels more interpretable than a raw loss of \(2.48\).</p>
-
-  <div class="figure">
-    <canvas id="plot-branching" aria-label="Effective branching factor of a four-token distribution as the probability on the top token increases from one quarter to one"></canvas>
-    <div class="legend">
-      <span class="legend-item"><span class="lg" style="--c:var(--plot-violet)"></span> \(e^{H}\) — effective choices</span>
-      <span class="legend-item"><span class="lg dash"></span> uniform baseline (\(V=4\))</span>
-    </div>
-    <p class="figure-caption">
-      <strong>Perplexity counts choices, not probabilities.</strong> A distribution over \(V=4\) tokens puts mass \(p\) on its top token and splits the rest evenly. At \(p=0.25\) it is uniform and the perplexity is exactly \(4\); as \(p\) rises the effective branching factor falls smoothly to \(1\). Note how slowly it drops at first — at \(p=0.5\) the model has committed half its mass to one token yet still behaves like a \(3.5\)-way choice, because the leftover mass is spread across three live alternatives.
-    </p>
-  </div>
-
-  <div class="note">
-    The same argument in base 2 gives \(\mathrm{PPL} = 2^{H}\) when \(H\) is measured in bits — the exponential base must match the log base used in the loss. Mixing them (exponentiating a bits-per-token figure with \(e\)) is a common and silent error; see §6.
-  </div>
-
-  <h2 id="curve">3. How loss improvements map to perplexity</h2>
+  <h2 id="curve">2. How loss improvements map to perplexity</h2>
   <p>Since \(\mathrm{PPL} = e^{\mathcal{L}}\), the relationship is violently nonlinear. Equal-sized loss improvements do <em>not</em> produce equal-sized perplexity improvements:</p>
 
   <div class="figure">
@@ -522,7 +486,7 @@
     The \(\mathcal{L} \approx \log V\) row doubles as a training sanity check. At step 0 a correctly initialized model outputs near-uniform logits, so its loss should start near \(\log V\) and its perplexity near \(V\). If step 0 reports a perplexity of 40 rather than ~128,000, the logits are not near-uniform and something is wrong with the initialization. The <a href="../transformer/pretraining.html">pretraining page</a> covers the rest of that checklist.
   </div>
 
-  <h2 id="example">4. Worked example</h2>
+  <h2 id="example">3. Worked example</h2>
   <p>Take a six-token continuation where the model assigned these conditional probabilities to the tokens that actually occurred:</p>
   \[
     p = [\,0.05,\ 0.30,\ 0.40,\ 0.60,\ 0.80,\ 0.50\,]
@@ -556,33 +520,50 @@
   \]
   <p>A single token's repair cut perplexity by a third, while the other five predictions did not move. That is the geometric mean at work: <strong>perplexity is a report on the model's worst moments</strong>, not its typical ones. It is also why perplexity on a corpus containing rare proper nouns, code identifiers, or foreign text is dragged upward far more than the token counts suggest.</p>
 
-  <h2 id="two">5. Two different things are called perplexity</h2>
+  <h2 id="two">4. Two different things are called perplexity</h2>
   <p>The same word names two quantities with different bounds and different meanings. Conflating them causes real confusion.</p>
 
   <h3>Predictive perplexity — the model's own uncertainty</h3>
-  <p>At a single position, exponentiate the entropy of the model's <em>own</em> output distribution:</p>
+  <p>At a single position, exponentiate the <strong>entropy</strong> of the model's <em>own</em> output distribution. Entropy is the average surprise \(-\log p\) when the outcome is drawn from the distribution itself:</p>
+  \[
+    H(p) = -\sum_{v} p(v)\log p(v)
+  \]
+  <p>Applied to the model's prediction \(p_\theta(\cdot\mid x_{&lt;t})\), it measures how surprised the model <em>expects</em> to be by the next token. Exponentiating gives</p>
   \[
     \mathrm{PPL}_{\text{pred}} = \exp\Big(H\big(p_\theta(\cdot\mid x_{&lt;t})\big)\Big)
   \]
-  <p>This measures how spread out the model's prediction is, ignoring what actually came next. It is bounded: \(1 \le \mathrm{PPL}_{\text{pred}} \le V\), hitting \(V\) only for a uniform distribution. This is the quantity that sampling temperature manipulates — raising \(\tau\) flattens the distribution and raises predictive perplexity.</p>
+  <p>This measures how spread out the model's prediction is, ignoring what actually came next. It is bounded: \(1 \le \mathrm{PPL}_{\text{pred}} \le V\), with \(V\) reached only by the uniform distribution, whose entropy is \(\log V\) — the same branching-factor reading as §1. This is the quantity that sampling temperature manipulates — raising \(\tau\) flattens the distribution and raises predictive perplexity.</p>
 
   <h3>Evaluation perplexity — fit to held-out data</h3>
-  <p>Average \(-\log p_t\) over tokens drawn from the <em>true</em> distribution, i.e. exponentiate a cross entropy:</p>
+  <p>Score the same \(-\log p_\theta\), but average it over tokens drawn from the <em>real</em> data instead of the model's own guesses. That swap — which distribution does the averaging — is the whole difference between the two perplexities. Averaging under one distribution while scoring with another is a <strong>cross entropy</strong>:</p>
   \[
+    H(p_{\text{data}}, p_\theta) = -\sum_v p_{\text{data}}(v)\log p_\theta(v),
+    \qquad
     \mathrm{PPL}_{\text{eval}} = \exp\Big(H\big(p_{\text{data}},\, p_\theta\big)\Big)
   \]
   <p>This is the reported metric, and it is <strong>unbounded above</strong>. A model that confidently predicts the wrong tokens scores worse than uniform guessing — perplexity above \(V\) is entirely possible and is exactly what you see when a model is evaluated on out-of-distribution text. The common belief that "perplexity can't exceed the vocab size" is true of the predictive form only.</p>
-
-  <div class="note">
-    Evaluation perplexity has a floor it can never cross. Since \(H(p_{\text{data}}, p_\theta) = H(p_{\text{data}}) + \mathrm{KL}(p_{\text{data}} \Vert p_\theta)\) and the KL term is the only part training can reduce, \(\mathrm{PPL}_{\text{eval}} \ge e^{H(p_{\text{data}})}\) — the intrinsic entropy of the text. That floor is the irreducible term \(E\) in the <a href="../transformer/scaling-laws.html">scaling laws</a>, and it is why loss curves flatten rather than reaching zero.
-  </div>
 
   <div class="warn">
     Sampling temperature does <strong>not</strong> change evaluation perplexity. Reported perplexity is defined at \(\tau = 1\) — it scores the model's raw distribution against the data. "We lowered temperature and perplexity improved" is a category error: you changed the predictive distribution used for generation, not the likelihood assigned to held-out text.
   </div>
 
-  <h2 id="units">6. Nats, bits, and bits per byte</h2>
-  <p>The loss can be reported in three units, and all three describe the same model. Only the last is safely comparable across models.</p>
+  <h3>The floor on evaluation perplexity</h3>
+  <p>Evaluation perplexity has a floor it can never cross. Write \(p = p_{\text{data}}\) and \(q = p_\theta\), then add and subtract \(\log p\) inside the cross entropy:</p>
+  \[
+    \begin{aligned}
+      H(p, q) &= -\sum_v p(v)\log q(v) \\
+              &= -\sum_v p(v)\log p(v) \;+\; \sum_v p(v)\log\frac{p(v)}{q(v)} \\
+              &= H(p) \;+\; \mathrm{KL}(p \,\Vert\, q)
+    \end{aligned}
+  \]
+  <p>The <a href="math-notation.html#kl">KL divergence</a> is never negative and is zero only when \(q = p\), so \(H(p, q) \ge H(p)\). Since \(\exp\) is increasing, the inequality survives exponentiation:</p>
+  \[
+    \mathrm{PPL}_{\text{eval}} \;\ge\; e^{H(p_{\text{data}})}
+  \]
+  <p>\(H(p_{\text{data}})\) is the intrinsic entropy of the text and does not depend on the model; the KL term is the only part training can reduce. That floor is the irreducible term \(E\) in the <a href="../transformer/scaling-laws.html">scaling laws</a>, and it is why loss curves flatten rather than reaching zero.</p>
+
+  <h2 id="units">5. Nats, bits, and bits per byte</h2>
+  <p>A <strong>nat</strong> is the unit of information when logs are taken base \(e\); a <strong>bit</strong> is the unit for base 2, and \(1\,\text{nat} = 1/\ln 2 \approx 1.44\,\text{bits}\). The loss can be reported in three units, and all three describe the same model. Only the last is safely comparable across models.</p>
 
   <div class="table-wrap">
     <table>
@@ -594,15 +575,15 @@
     </table>
   </div>
 
-  <p>The first three are one number wearing different hats — \(e^{\mathcal L}\) and \(2^{\mathcal L / \ln 2}\) are identically equal, so exponentiating in the wrong base is the only way to get them to disagree. Bits per byte is the odd one out, and deliberately so: it takes the <em>total</em> nats the model spent on a passage, converts to bits, and divides by the number of bytes in the original text rather than the number of tokens.</p>
+  <p>The first three are one number wearing different hats — \(e^{\mathcal L}\) and \(2^{\mathcal L / \ln 2}\) are identically equal, so exponentiating in the wrong base (for example, \(e^{\text{BPT}}\)) is the only way to get them to disagree, and a common silent error. Bits per byte is the odd one out, and deliberately so: it takes the <em>total</em> nats the model spent on a passage, converts to bits, and divides by the number of bytes in the original text rather than the number of tokens.</p>
 
-  <p>Bytes are a property of the text. Tokens are a property of the tokenizer. That single substitution is what makes BPB portable — and §7 shows exactly what goes wrong without it.</p>
+  <p>Bytes are a property of the text. Tokens are a property of the tokenizer. That single substitution is what makes BPB portable — and §6 shows exactly what goes wrong without it.</p>
 
   <div class="note">
     Framing the loss in bits also makes the compression interpretation literal: a model at \(0.72\) bits/byte, paired with an arithmetic coder, compresses that text to \(0.72/8 = 9\%\) of its original size. Language modeling and lossless compression are the same problem, which is why bits-per-byte is the metric of choice in corpora like The Pile.
   </div>
 
-  <h2 id="tokenizer">7. The tokenizer trap</h2>
+  <h2 id="tokenizer">6. The tokenizer trap</h2>
   <p>This is the failure mode that invalidates most cross-model perplexity comparisons, and its direction is the opposite of what most people guess.</p>
 
   <p>Perplexity divides the total log-loss of a passage by the <em>token count</em> \(T\). But \(T\) is not a property of the text — it is a property of the tokenizer. A more compressive tokenizer represents the same string in fewer tokens, so the same total \(-\log p\) gets divided by a smaller number, producing a <strong>higher</strong> per-token loss and a <strong>higher</strong> perplexity.</p>
@@ -634,7 +615,7 @@
   \]
   <p>The logic is just "recover the total nats, then divide by the other count": \(T \ln \mathrm{PPL}_{\text{tok}}\) is the corpus-wide loss in nats, and dividing by \(N_w\) re-expresses it per word. The same move with \(B\) bytes in the denominator (and a \(\ln 2\)) gives bits per byte. Any of these is defensible; silently comparing per-token numbers across tokenizers is not.</p>
 
-  <h2 id="computing">8. Computing it correctly</h2>
+  <h2 id="computing">7. Computing it correctly</h2>
 
   <h3>The single-batch case</h3>
   <p>For one batch, perplexity is one line on top of the <a href="cross-entropy.html">cross-entropy</a> loss — note the shift, since position \(t\)'s logits predict token \(t{+}1\):</p>
@@ -698,7 +679,7 @@ def sliding_perplexity(model, ids, ctx_len=4096, stride=1024):
     Because more context always lowers perplexity, the reported number depends on \(L\) and \(S\). A perplexity measured with a 2048-token context is not comparable to one measured at 8192, on the same model and the same corpus. Eval configuration belongs in the report alongside the number.
   </div>
 
-  <h2 id="limits">9. What perplexity does not measure</h2>
+  <h2 id="limits">8. What perplexity does not measure</h2>
   <p>Perplexity measures one thing precisely: how well the model's distribution matches the distribution of some held-out text. Everything else it is used for is inference by correlation, and the correlation breaks in predictable places.</p>
 
   <ul>
@@ -711,7 +692,7 @@ def sliding_perplexity(model, ids, ctx_len=4096, stride=1024):
 
   <p>Where perplexity remains the right tool is exactly where it is defined: tracking a single pretraining run over time, comparing checkpoints of the same model on the same eval set, detecting distribution shift, and fitting <a href="../transformer/scaling-laws.html">scaling laws</a> — all cases where the tokenizer, corpus, and context length are held fixed by construction.</p>
 
-  <h2 id="summary">10. Summary</h2>
+  <h2 id="summary">9. Summary</h2>
   <div class="summary-grid">
     <div class="summary-card">
       <div class="summary-card-label">Definition</div>
@@ -773,17 +754,6 @@ def sliding_perplexity(model, ids, ctx_len=4096, stride=1024):
 
 <script>
 (function () {
-  // x ln x, with the x → 0 limit patched to 0
-  function xlnx(u) { return u <= 1e-12 ? 0 : u * Math.log(u); }
-
-  // Effective branching factor of a V=4 distribution: mass p on the top token,
-  // the remaining (1-p) split evenly across the other three.
-  function branch4(p) {
-    const q = 1 - p;
-    const H = -xlnx(p) - (q <= 1e-12 ? 0 : q * Math.log(q / 3));
-    return Math.exp(H);
-  }
-
   // resolve colors at draw time so the plot follows the OS light/dark scheme
   const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -851,17 +821,6 @@ def sliding_perplexity(model, ids, ctx_len=4096, stride=1024):
   }
 
   const plots = [];
-
-  const branchCanvas = document.getElementById('plot-branching');
-  if (branchCanvas) plots.push([branchCanvas, {
-    xMin: 0.25, xMax: 1, yMin: 1, yMax: 4.2,
-    xTicks: [0.25, 0.4, 0.6, 0.8, 1],
-    yTicks: [1, 2, 3, 4],
-    series: [
-      { fn: () => 4,   color: '--plot-gray', width: 1.75, dash: [5, 4] },
-      { fn: branch4,   color: '--plot-violet', width: 2.75 }
-    ]
-  }]);
 
   const pplCanvas = document.getElementById('plot-ppl-loss');
   if (pplCanvas) plots.push([pplCanvas, {
