@@ -129,7 +129,9 @@
   <p>The main evaluation reports <a href="../foundations/perplexity.html#units">bits per byte
     (BPB)</a> on private code, recent papers, and recent web text. &ldquo;Overall&rdquo; is an
     <strong>equal-weight mean of the three domain scores</strong>, not a byte-weighted
-    union of the corpora. BPB fixes the reporting denominator across tokenizers; it does
+    union of the corpora. Reflection reports leading its tested open-weight base-model
+    comparison on this aggregate, not on every domain or representation.
+    BPB fixes the reporting denominator across tokenizers; it does
     not fix differences in conditioning context or scored content.</p>
   <div class="table-wrap">
     <table>
@@ -137,15 +139,19 @@
       <tbody>
         <tr><th scope="row">Held-out sourcing</th><td>Private code from five repositories; papers after November 1 and web text after October 14, 2026; additional fuzzy decontamination.</td><td>Private or post-cutoff sourcing reduces some overlap risks; it does not prove zero contamination for every evaluated model.</td></tr>
         <tr><th scope="row">Representation</th><td>Score identical target-code bytes in 300 matched files while varying headers and neighboring-file context; mask that extra material from loss.</td><td>Masking a header removes its direct loss, not its effect on later predictions. Repository packs change both formatting and information.</td></tr>
-        <tr><th scope="row">Checkpoint identity</th><td>For models without public base checkpoints, fine-tune on pretraining-formatted documents before evaluation (&ldquo;base recovery&rdquo;).</td><td>A recovered checkpoint is not an observed original base model. The tuning intervention belongs in the comparison record.</td></tr>
-        <tr><th scope="row">Cross-lab alignment</th><td>Use shared model anchors to map private-code measurements onto another private-code scale with an affine transform.</td><td>An approximate cross-corpus alignment is not direct evaluation on one shared dataset.</td></tr>
+        <tr><th scope="row">Checkpoint identity</th><td>For models without public base checkpoints, fine-tune on pretraining-formatted documents before evaluation (&ldquo;base recovery&rdquo;); report matched pre-recovery scores where available.</td><td>A recovered checkpoint is not an observed original base model. The tuning intervention belongs in the comparison record.</td></tr>
+        <tr><th scope="row">Cross-lab alignment</th><td>DeepSeek V4 Pro Base and Kimi K3 anchor an affine alignment through the MAI held-out code scale.</td><td>An approximate cross-corpus alignment is not direct evaluation on one shared dataset; shared anchors do not establish that the map transfers exactly to other model families.</td></tr>
       </tbody>
     </table>
   </div>
   <p>Representation choices changed some rankings: Beam led the formatted private-code
-    settings, while Amazon Ergo led raw files. The main code evaluation uses raw single
+    settings, while Amazon Ergo led raw files. The two repository-packed settings hold
+    neighboring files and their order fixed. The main code evaluation uses raw single
     files. The article's aggregate ranking should therefore not be shortened to
     &ldquo;best on every code evaluation.&rdquo;</p>
+  <p class="muted">Source: <a href="https://reflection.ai/blog/pretraining-beam2#figure-1">Beam
+    report, Figs. 1&ndash;2 and 5</a>. Exact rankings remain conditional on these
+    datasets, checkpoint interventions, and representations.</p>
   <h3 id="scaling">A forecast must exclude the point it predicts</h3>
   <p>A fit on scaling-ladder tiers T1&ndash;T3 predicted 0.3784 BPB versus 0.3823 observed
     for Beam 2.0, which was held out of the fit: approximately 1% relative error over
@@ -155,6 +161,18 @@
     isolate that explanation. Keep this distinction beside
     <a href="../transformer/scaling-laws.html#fitting">scaling-fit uncertainty</a> and
     <a href="../evaluation/model-evaluation.html#loss">the held-out scoring contract</a>.</p>
+  <p>In the in-corpus experiment, decontamination removed whole training documents at
+    30% containment of distinct 13-token shingles. Apparent compute-efficiency
+    multipliers were 3.41&times; for code, 10.77&times; for English web, and
+    18.17&times; for English Wikipedia. These are <strong>warnings about the validation
+    construction</strong>, not measured improvements in generalization. Even the
+    carefully sourced main holdouts caused over five million training documents to be
+    removed by fuzzy decontamination; private/post-cutoff sourcing and overlap checks
+    address different risks.</p>
+  <p class="muted">Source: <a href="https://reflection.ai/blog/pretraining-beam2#figure-3">Figs.
+    3&ndash;4 and &ldquo;Contamination&rdquo;</a>. Reflection calls for independent
+    evaluation on the same held-out data with consistent contamination controls, rather
+    than treating an affine alignment as that standard.</p>
 
   <h2 id="stability">3. Bound the state, the activations, and the updates</h2>
   <p>Beam's four-stream residual is described as an L2 adaptation of
@@ -162,7 +180,9 @@
     Attention and MoE layers read learned combinations of the streams and write back
     using FP32 rotations, with per-token stream norms pinned at unit length. This is
     <strong>not simply the same Sinkhorn-projected mixing matrix</strong> used in the
-    mHC explanation.</p>
+    mHC explanation. Figure 10 additionally labels the streams &ldquo;orthonormal&rdquo;;
+    unit norms alone do not imply mutual orthogonality, and the report supplies no
+    operator-level construction from which to verify that stronger property.</p>
   <figure class="figure">
     <svg viewBox="0 0 760 220" role="img" aria-labelledby="streams-title streams-desc">
       <title id="streams-title">Four norm-pinned residual streams around a sublayer</title>
@@ -189,7 +209,10 @@
     </svg>
     <figcaption class="figure-caption">Reported information-flow pattern, not an operator-level
       architecture specification. The report attributes a 20&ndash;25% compute-efficiency
-      gain across its ladder to this design, for under 0.1% additional parameters.</figcaption>
+      gain across its ladder to this design, for under 0.1% additional parameters.
+      <a href="https://reflection.ai/blog/pretraining-beam2#figure-6">Figure 6</a> contrasts
+      Beam 1.0's roughly 2-to-200 cross-layer norm growth with unit norms throughout
+      Beam 2.0's 60 layers.</figcaption>
   </figure>
   <div class="table-wrap">
     <table>
@@ -205,7 +228,11 @@
   <p>The reported 5.6B comparison reduced loss/gradient-norm spikes from 63/25 to 0/1
     under MuonH. That bounded experiment is not proof of spike-free behavior in every
     architecture. The <a href="../foundations/optimizers.html#muon">optimizer guide</a>
-    owns the general update mechanics and recipe-specific parameter assignments.</p>
+    owns the general update mechanics and recipe-specific parameter assignments.
+    Reflection credits the combined stability changes with enabling the batch increase
+    from 50M to 134M tokens; this is not an isolated batch-size ablation.
+    <a href="https://reflection.ai/blog/pretraining-beam2#figure-7">Source: pretraining
+    recipe and Fig. 7.</a></p>
 
   <h2 id="routing">4. Exact quantiles are a distributed-systems choice too</h2>
   <p>Auxiliary-loss-free routing adjusts selection biases instead of adding a global
@@ -215,15 +242,38 @@
     <a href="kimi-k3.html#moe">Kimi K3</a> already supplies a related quantile controller.</p>
   <p>The new reported implementation computes quantiles exactly using <strong>four rounds
     of 256-bin distributed radix histograms</strong>, rather than gathering every routing
-    score or approximating the distribution with a fixed histogram. Conceptually, a radix
+    score or using Kimi K3's approximate 1,000-bin histogram. Conceptually, a radix
     selection repeatedly narrows the value range containing the desired order statistic
     using distributed counts. The article does not provide the numeric encoding, tie
     policy, or a complete kernel from which to reproduce its communication claim.</p>
+  <h3 id="radix-example">A small distributed order-statistic example</h3>
+  <p>This illustration uses integer keys and two radix-4 rounds, <strong>not Beam's
+    undisclosed score encoding</strong>. Rank A holds <code>1, 3, 7</code>, rank B holds
+    <code>2, 4, 8</code>, and the desired result is the fourth smallest of their six
+    values. Sum bin counts across ranks instead of gathering all scores:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Round</th><th scope="col">Global counts</th><th scope="col">Selection and remaining rank</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Leading digit</th><td>Ranges <code>0&ndash;3, 4&ndash;7, 8&ndash;11, 12&ndash;15</code>: <code>3, 2, 1, 0</code></td><td>The fourth value lies in <code>4&ndash;7</code>. Subtract the three smaller values: find the first value inside this range.</td></tr>
+        <tr><th scope="row">Next digit</th><td>Keys <code>4, 5, 6, 7</code> within that range: <code>1, 0, 0, 1</code></td><td>The remaining first value is exactly <code>4</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Each next round depends on the globally selected prefix, so exact selection trades
+    score gathering for bounded histograms and sequential synchronization. Reflection
+    reports the same communication cost as its approximate comparison; similar aggregate
+    histogram size alone would not prove equal latency on a different process group or
+    fabric. Floating-point ordering, exceptional values, and ties still need an explicit
+    implementation contract.</p>
   <p>Exact statistics for the previous batch do not guarantee perfect balance on the next
     batch. Beam also retains a <strong>sequence-level balancing loss</strong>, intended to
     support balance through downstream RL distribution shifts. The report attributes an
-    approximately 5&times; reduction in early peak expert load on its ladder to the new
-    balancing method. See <a href="../transformer/moe-routing.html">routing</a> for selection
+    approximately 5&times; reduction in early peak expert load on its ladder, with load
+    stabilized within 100 steps. <a href="https://reflection.ai/blog/pretraining-beam2#figure-8">Figure
+    8</a> reports median-over-training busiest-expert utilization near 1.1&times; uniform
+    across 57 MoE layers, versus 1.5&ndash;2&times; in some Beam 1.0 layers; that statistic
+    is not a bound on every step. See <a href="../transformer/moe-routing.html">routing</a> for selection
     and mixture weights, and <a href="../systems/moe-parallelism.html">MoE parallelism</a>
     for why the busiest expert can determine the step time.</p>
 
@@ -239,6 +289,13 @@
     mixtures, or isolated per-component gains. The reusable questions belong in
     <a href="../transformer/pretraining-data.html">pretraining data curation and packing</a>;
     the model-specific choices stay here.</p>
+  <p>Per-language held-outs span general web and STEM papers. Reflection reports gains
+    over Beam Base on almost all major languages, with up to 140% compute-efficiency
+    improvement, not a uniform gain on every language or downstream task. Its preliminary
+    software-development-style base-model evaluations also improved, but the article
+    does not provide an independently reproducible task suite.
+    <a href="https://reflection.ai/blog/pretraining-beam2#figure-9">Source: data section
+    and Fig. 9.</a></p>
 
   <h2 id="mtp">6. GLAD-MTP: give deeper draft steps the same kind of input</h2>
   <p>GLAD-MTP uses one reused layer operating on the main model's four final streams.
@@ -248,6 +305,17 @@
     <div><strong>Latent carry</strong><span>From step two, inject the previous draft output through a learned projection.</span></div>
     <div><strong>Anchored attention</strong><span>Attend to keys and values fixed at the first draft step.</span></div>
   </div>
+  <div class="table-wrap">
+    <table>
+      <caption>Draft-time information flow in the report's Figure 10; dimensions and the full training graph are not disclosed.</caption>
+      <thead><tr><th scope="col">Step</th><th scope="col">Inputs written into fresh final streams</th><th scope="col">Attention and output</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">1</th><td>Embed, project, and write the main model token; no preceding draft state.</td><td>Compute Q1, K1, V1, then MLP and readout/norm. The shared vocabulary head produces draft token 1; retain output state h1.</td></tr>
+        <tr><th scope="row">2</th><td>Project/write h1 and fuse the embedding of draft token 1.</td><td>Q2 attends to the retained K1, V1. The same layer/readout produces h2 and draft token 2.</td></tr>
+        <tr><th scope="row">3 and later</th><td>Repeat with the preceding state and preceding draft token, still starting from fresh main-model streams.</td><td>New queries use the same anchored K1, V1; the carried state changes, not the layer weights.</td></tr>
+      </tbody>
+    </table>
+  </div>
   <p>Training uses two depths, with cross-entropy on the first step and an end-to-end
     total-variation objective toward the main model's distribution. The report's argument
     is structural: step two already has the input types used by later unrolled steps.
@@ -255,13 +323,21 @@
     also not the novelty; <a href="glm-5.html#mtp">GLM-5's recurrent MTP</a> already has them.</p>
   <p>Reflection reports 30&ndash;50% faster rollout generation. The article does not
     establish that gain for every serving batch, temperature, or draft length.
+    It describes little acceptance degradation over hundreds of draft steps, not a
+    guarantee of universally useful long drafts.
+    <a href="https://reflection.ai/blog/pretraining-beam2#figure-10">Figure 10</a> explains
+    the recurring input structure, not a full serving-workload benchmark.
     <a href="../transformer/multi-token-prediction.html">MTP</a> owns training objectives;
     <a href="../inference/speculative-decoding.html#acceptance">speculative decoding</a>
     owns the acceptance/correction procedure needed to preserve the target distribution.</p>
 
   <h2 id="runtime">7. Goodput needs both recovery and diagnosis</h2>
-  <p>The GB300 run combines custom kernels and host-side throughput tuning with reduced
-    recovery time. Reported interventions include tighter NCCL timeouts, faster gang
+  <p>The GB300 run's <strong>healthy-step throughput</strong> changes include CUDA graphs,
+    disabling Transparent Huge Pages, and extending Mixture-of-Kittens with fused SiTU-GLU
+    and tighter communication overlap, plus fused four-stream residual and MTP-loss kernels.
+    These act on a different denominator from <strong>recovery and retained progress</strong>;
+    the article attributes the goodput increase primarily to less recovery/rewind loss.</p>
+  <p>Reported recovery interventions include tighter NCCL timeouts, faster Kubernetes gang
     startup, precompiled image imports, single-reader/broadcast checkpoint restores,
     deterministic execution, and activation-recompute fingerprints with automatic replay
     on suspicious spikes or NaNs.</p>
@@ -271,17 +347,24 @@
       <tbody>
         <tr><th scope="row">76.9% &rarr; 92.4% goodput</th><td>Not 92.4% MFU and not an isolated estimate of the monitoring agent's causal contribution.</td></tr>
         <tr><th scope="row">Median recovery: 9.5 &rarr; 6.3 minutes</th><td>Not a guarantee on tail recovery time or time to correct fault identification.</td></tr>
+        <tr><th scope="row">Trainer initialization reduced by 40%</th><td>Not a 40% improvement in end-to-end goodput or healthy-step throughput.</td></tr>
+        <tr><th scope="row">Lost progress: 12.0% &rarr; 2.3% of wall-clock time</th><td>Not total non-training time; recovery and other overhead require their own accounting.</td></tr>
         <tr><th scope="row">Zero rewinds, versus nine before</th><td>Not zero interruptions: the report separately describes 195 job stops.</td></tr>
         <tr><th scope="row">160 of 195 stops automatically diagnosed</th><td>Coverage of reported stops, not independently established diagnostic accuracy or autonomous repair.</td></tr>
       </tbody>
     </table>
   </div>
-  <p>Per-rank phase timelines and GPU traces support a monitoring agent built on Mirror,
-    correlating kernel logs, power, link state, and rank progress. The article does not
+  <p>Per-rank phase timelines and lightweight node-sidecar traces using Blackwell's
+    Hardware Event System support a monitoring agent built on Mirror. Joining these
+    with kernel logs, power, and link state helps distinguish ranks waiting in collectives
+    from a producer delayed by a thermally throttled GPU. This is a reported diagnostic
+    example, not a rule that a long collective identifies a network fault. The article does not
     publish its complete agent configuration or intervention permissions. Use
     <a href="../systems/training-observability.html">training reliability and autonomous
     diagnosis</a> for a general, explicitly recommended operating contract; compare
-    <a href="../systems/yolo.html#recovery">YOLO's separately reported recovery design</a>.</p>
+    <a href="../systems/yolo.html#recovery">YOLO's separately reported recovery design</a>.
+    <a href="https://reflection.ai/blog/pretraining-beam2#figure-11">Source: goodput
+    section and Fig. 11.</a></p>
 
   <h2 id="evidence">8. What this case study establishes</h2>
   <p>The useful lesson is a chain of conditional evidence: a cleaner validation problem
