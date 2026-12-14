@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="How Qwen3.8-Flash-Next combines Gated DeltaNet, Qwen Sparse Attention, four residual branches, host n-gram tables and Muon. Read the ablations behind the design.">
-  <title>Qwen3.8-Flash-Next — Architecture, Training Stability &amp; Retrieval</title>
+  <meta name="description" content="Read the Qwen3.8-Flash-Next experiments together: matched production runs, sparse conversion, draft index reuse, and eight tasks whose interpretation depends on the baseline.">
+  <title>Qwen3.8-Flash-Next — What the Ablations Isolate</title>
   <link rel="canonical" href="https://yueyiming2009.github.io/ai-learning/models/qwen-3-8-next.html">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
@@ -16,14 +16,14 @@
       color-scheme: light;
       --bg: #fff; --surface: #f8f9fc; --border: #dfe2ea; --text: #1a1a2e;
       --muted: #555e70; --accent: #6d28d9; --accent-light: #f3efff;
-      --nav-bg: rgba(255,255,255,0.96); --teal: #0d766e; --teal-light: #ecfdf9;
+      --nav-bg: rgba(255,255,255,0.96); --teal: #0d766e;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         color-scheme: dark;
         --bg: #0f1115; --surface: #171b21; --border: #343946; --text: #e5e7eb;
         --muted: #abb3c4; --accent: #b69cff; --accent-light: #251b3d;
-        --nav-bg: rgba(15,17,21,0.96); --teal: #5eead4; --teal-light: #0c2e2b;
+        --nav-bg: rgba(15,17,21,0.96); --teal: #5eead4;
       }
     }
     body { margin: 0; font: 16px/1.7 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); }
@@ -46,32 +46,25 @@
     .model-map, .note { padding: 14px 20px; border-left: 4px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--accent-light); }
     .model-map, figcaption, caption, details { font-size: 0.9rem; }
     .model-map p { margin: 5px 0; }
-    figure { margin: 24px 0; }
-    .stack, .figure { padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
-    .stack { text-align: center; font-size: 0.9rem; }
-    .layers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0; list-style: none; }
-    .layers li { margin: 0; padding: 12px 4px; color: var(--accent); border: 1px solid; border-radius: 8px; background: var(--accent-light); }
-    .layers li:last-child { color: var(--teal); background: var(--teal-light); }
-    .layers strong { display: block; font-size: 1.1rem; }
-    .layers span { display: block; border-top: 1px solid; margin: 8px 6px 0; padding-top: 6px; }
-    figcaption, caption { margin-top: 12px; color: var(--muted); text-align: left; }
     .table-wrap { overflow-x: auto; margin: 16px 0; }
     table { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
     th, td { text-align: left; vertical-align: top; padding: 10px 12px; border: 1px solid var(--border); }
     th { background: var(--surface); }
-    caption { margin: 0 0 8px; }
-    .figure canvas { width: 100%; height: 300px; display: block; }
+    figcaption, caption { color: var(--muted); text-align: left; }
+    caption { margin-bottom: 8px; }
+    .figure { margin: 24px 0; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+    .figure canvas { width: 100%; height: 340px; display: block; }
     .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85rem; }
     .legend-item { display: flex; align-items: center; gap: 7px; }
     .lg { width: 14px; height: 10px; background: var(--c); border-radius: 2px; }
-    select { font: inherit; padding: 4px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+    .figure-caption { margin-top: 12px; }
+    select { max-width: 100%; font: inherit; padding: 4px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
     summary { cursor: pointer; color: var(--accent); }
     footer { border-top: 1px solid var(--border); padding: 24px; text-align: center; font-size: 0.88rem; }
     @media (max-width: 600px) {
       nav { padding: 0 12px; gap: 12px; }
       .page-wrap { padding: 24px 16px 48px; }
-      .stack, .figure { padding: 12px; }
-      .layers { grid-template-columns: 1fr 1fr; }
+      .figure { padding: 12px; }
       th, td { padding: 7px; }
     }
   </style>
@@ -83,146 +76,109 @@
     Qwen3.8-Next
   </a>
   <div class="nav-links">
-    <a href="#model-context">Model map</a><a href="#stack">Architecture</a><a href="#qsa">Sparse training</a>
-    <a href="#residual">Residuals</a><a href="#memory">Memory</a><a href="#training">Muon</a>
-    <a href="#serving">Serving</a><a href="#evaluation">Results</a><a href="#sources">Sources</a>
+    <a href="#model-context">Model map</a><a href="#training">Matched runs</a><a href="#qsa">Sparse conversion</a>
+    <a href="#serving">Draft reuse</a><a href="#evaluation">Compare baselines</a><a href="#sources">Sources</a>
   </div>
 </nav>
 <header class="hero">
   <span class="hero-pill">Models &middot; Qwen</span>
   <h1>Qwen3.8-Flash-Next</h1>
-  <p>Which parts of a long prompt need exact recall? Follow one token through a model that summarizes most of its history, retrieves selected passages, and looks up local phrases in host memory.</p>
+  <p>Sparse attention improved the MATH score by 1.8 points. The finished base model still trailed Qwen3.7-Plus by 1.60 points on MATH. Which result should guide an architecture decision?</p>
 </header>
 <main class="page-wrap">
   <aside class="model-map" id="model-context" aria-label="Model identity, lineage, and coverage">
     <p><strong><a href="../index.html#models-qwen">Qwen family</a> &middot; August 2026 architecture report</strong></p>
-    <p><strong>Lineage:</strong> <a href="qwen-3-5.html#testbed">Qwen3.5</a> established the 3:1 hybrid. Qwen calls Flash-Next a design preview for Qwen4. That describes architectural reuse, not checkpoint inheritance. The results here belong to Flash-Next and its ablations, not Qwen4.</p>
-    <p><a href="#stack">Architecture</a> &middot; <a href="#qsa">Continued pretraining</a> &middot; <a href="#training">Optimizer and stability</a> &middot; <a href="#serving">Inference systems</a> &middot; <a href="#evaluation">Evidence and limits</a></p>
+    <p id="stack"><strong>Start here for the design:</strong> <a href="qwen-3-5.html#testbed">Qwen3-Next through Flash-Next: lineage and architecture comparison</a>. Qwen describes Flash-Next as a design preview, not evidence of Qwen4 checkpoint ancestry.</p>
+    <p><strong>Read the experiments:</strong> <a href="#training">What changed in training?</a> &middot; <a href="#qsa">When did retrieval recover?</a> &middot; <a href="#serving">What did the serving tests measure?</a> &middot; <a href="#evaluation">Which results change sign?</a></p>
   </aside>
 
-  <h2 id="stack">1. What can a token look up?</h2>
-  <p>Suppose the prompt ends with a familiar phrase but the answer is a serial number mentioned thousands of tokens ago. A local phrase table can recognize the phrase. A recurrent state can carry a summary of the discussion. To copy the serial number, it helps to have a separate path back to its original tokens.</p>
-  <p>Qwen reports a <strong>125B-parameter main model with 6B active per token</strong>, plus <strong>51B parameters in n-gram tables</strong> held in host memory. The first count describes model capacity, the second describes active computation, and the last describes separately stored lookup capacity. None alone tells you how much accelerator memory serving needs.</p>
-
-  <figure class="stack">
-    <strong>Token IDs → embed the token and start the n-gram fetch</strong>
-    <ol class="layers" aria-label="First four layers after sparse conversion">
-      <li>Layer 1<strong>GDN</strong>Update state<span>MoE</span></li>
-      <li>Layer 2<strong>GDN</strong>Add n-gram memory<span>MoE</span></li>
-      <li>Layer 3<strong>GDN</strong>Update state<span>MoE</span></li>
-      <li>Layer 4<strong>QSA</strong>Retrieve tokens<span>MoE</span></li>
-    </ol>
-    <strong>Repeat the 3:1 pattern → prediction head and multi-token drafts</strong>
-    <figcaption>Reading order: layers 1–4, then the next group. The lookup happens only in layer 2. Each mixer and each mixture-of-experts (MoE) sublayer has its own gated read and write on the same four residual branches. The fourth mixer starts as full attention and becomes sparse later (report Fig. 1).</figcaption>
-  </figure>
-
-  <p><a href="../transformer/gated-deltanet.html">Gated DeltaNet (GDN)</a> updates a fixed-size state rather than retaining a growing list of keys and values. Flash-Next uses a bounded sigmoid output gate. Every fourth layer still has a direct path to previous tokens, so the entire decoder does <em>not</em> have constant memory in context length.</p>
-  <p><strong>Why not a sliding window?</strong> In Table 1, three 28-layer, 25B-A3B models saw 400B tokens at 4K context and 80B at 32K. The nine-task average was 49.87 for full attention throughout, 51.15 for a 128-token window alternating with global layers, and 53.81 for GDN alternating with global layers. Both hybrids used the same 3:1 cadence. This tests the local mixer, not the later sparse conversion.</p>
-
-  <h2 id="qsa">2. Teach the global layer where to look</h2>
-  <p>Even a sparse layer can spend most of its time deciding which tokens to read. <a href="../transformer/sparse-attention.html#csa">Qwen Sparse Attention (QSA)</a> compresses the keys used to <em>choose</em> positions, but keeps the original token representations for the attention calculation.</p>
-  <ol>
-    <li><strong>Summarize four keys.</strong> Average a complete block of four indexer keys, normalize it, then apply partial rotary position encoding at the block start. Applying rotation last avoids averaging keys with different rotary phases.</li>
-    <li><strong>Rank blocks.</strong> Four query heads score one shared key head. For a prefix of 16,387 visible tokens, the indexer sees 4,096 complete blocks and three trailing tokens. It ranks the complete blocks, not all 16,387 positions.</li>
-    <li><strong>Read individual tokens.</strong> Expand up to 512 selected blocks into 2,048 positions and include the three trailing tokens separately. The core attention can read 2,051 tokens in this example. The index scan still grows with the prefix; fourfold pooling reduces its cost without making it constant.</li>
-  </ol>
-  <h3>Two different pooling operations during continued pretraining</h3>
-  <p>At 256K context the team first trained only the indexer for 1,000 steps (about 2B tokens). The teacher used full attention. To build the target, they took the <strong>maximum</strong> teacher attention within each block and renormalized across blocks. A single important token can make its block worth selecting. This is distinct from <strong>averaging</strong> the indexer's input keys.</p>
-  <p>They then enabled sparse selection in the backbone and multi-token prediction modules and trained the model and indexer together for 8,000 steps (about 200B tokens). The auxiliary KL loss now compared distributions on selected blocks. The language-model loss gap was around 0.0001 (Fig. 4); the <a href="#retrieval">retrieval tests</a> check what that small gap conceals.</p>
-
-  <h2 id="residual">3. Four residual branches, one sublayer computation</h2>
-  <p>GDN and QSA move information between positions. <a href="../transformer/hyper-connections.html#gated-residual">Gated Residual (GR)</a> controls which earlier computations a sublayer can use at the <em>same</em> position. Four branches do not mean four copies of the attention or expert computation.</p>
-  <ul>
-    <li><strong>Read:</strong> normalize each branch independently. From all four, predict a sigmoid gate per branch and channel. Average the four gated vectors into one input. This read replaces the usual pre-normalization.</li>
-    <li><strong>Compute and write:</strong> run the mixer or MoE once. Add its output to each branch with a different learned, input-dependent scalar. There is no separate matrix that remixes the four old branches.</li>
-  </ul>
+  <h2 id="training">1. Three runs separate two changes</h2>
+  <p>Figure 13 of the <a href="#sources">Flash-Next report</a> compares the first 276B tokens of three production-scale runs. The team kept the data order, learning-rate schedule and optimizer fixed. That last control matters: even the Qwen3.5 baseline in this experiment uses <a href="../foundations/optimizers.html#muon">Muon</a>.</p>
   <div class="table-wrap">
     <table>
-      <caption>Table 5 · Same 25B-A3B scale and 560B training tokens. Lower loss and higher task average are better.</caption>
-      <thead><tr><th scope="col">Residual design</th><th scope="col">Loss</th><th scope="col">Nine-task average</th></tr></thead>
+      <caption>Fig. 13 and §3.3 · Loss differences at 276B tokens relative to run A. Gradient norms are measured before clipping.</caption>
+      <thead><tr><th scope="col">Run</th><th scope="col">Loss change</th><th scope="col">Median norm</th><th scope="col">99.9th percentile</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Standard pre-norm</th><td>1.617</td><td>50.91</td></tr>
-        <tr><th scope="row">Static mHC</th><td>1.596</td><td>52.49</td></tr>
-        <tr><th scope="row">Input-dependent mHC</th><td>1.594</td><td>54.47</td></tr>
-        <tr><th scope="row">Gated Residual</th><td>1.590</td><td>54.66</td></tr>
+        <tr><th scope="row">A · Qwen3.5 structure</th><td>Baseline</td><td>0.097</td><td>0.298</td></tr>
+        <tr><th scope="row">B · A with Gated Residual</th><td>−0.026</td><td>0.053</td><td>0.071</td></tr>
+        <tr><th scope="row">C · Full Flash-Next recipe</th><td>−0.058</td><td>0.043</td><td>0.066</td></tr>
       </tbody>
     </table>
   </div>
-  <p>Making the manifold-constrained hyper-connections (mHC) input-dependent bought 1.98 points for just 0.002 lower loss. GR scored similarly to dynamic mHC while eliminating a full read of the widened state. Its advantage here is easier to see in memory traffic than in the last 0.19 points.</p>
-  <p class="note"><strong>A shortcut that failed late:</strong> reading only the two highest-gated branches barely changed pretraining metrics but hurt quality after post-training. The team kept all four and instead stored the branches in FP8, halving residual-state bytes relative to BF16. That saving applies to the residual stream, not the whole model.</p>
+  <p id="residual"><strong>Which step mattered most depends on the metric.</strong> A → B accounts for 0.227 of the 0.232 drop in the 99.9th percentile, about 98%, but only 0.026 of the 0.058 loss reduction, about 45%. The largest change in rare gradient excursions came first; the larger loss improvement came second. These are differences along this particular sequence of runs, not universal contribution percentages.</p>
+  <p id="memory"><strong>Can we credit the remaining 0.032 to n-gram memory?</strong> B → C changes both the <a href="../transformer/hyper-connections.html#gated-residual">residual read</a> and the <a href="../transformer/conditional-memory.html#allocation">n-gram memory</a>. To isolate memory at this scale, the missing comparison is run C with the same refined read but no n-gram layer. The separate allocation experiments do not supply that control.</p>
+  <p>For a different question, whether the recipe tolerates an unusually high learning rate, see the <a href="../foundations/optimizers.html#clipping">stress tests</a>. Figure 13 instead checks whether the improvement survives at the <a href="../transformer/scaling-laws.html#hyperparams">chosen production schedule</a>. Its window stops at 276B tokens, so it cannot establish stability for the rest of training.</p>
 
-  <h2 id="memory">4. Why layer 2 gets the extra 51B parameters</h2>
-  <p>An <a href="../transformer/moe-routing.html">expert router</a> needs the current hidden state before it can choose experts. The <a href="../transformer/conditional-memory.html">n-gram lookup</a> needs only the token IDs ending at the current position. The system can request those rows from host memory while layer 1 computes. Because no tested depth consistently won, that overlap determined the placement (Table 7).</p>
-  <p>Two experiments answer different budget questions:</p>
-  <ul>
-    <li><strong>Replace experts with lookup rows?</strong> With total parameters fixed, allocating 25% to the tables gave the lowest loss among the tested splits, but no clear downstream improvement over experts alone (Table 8).</li>
-    <li><strong>Add rows without removing experts?</strong> Growing the table vocabulary from 20 to 200 times the tokenizer vocabulary reduced loss from 1.553 to 1.526. Chinese benchmarks kept improving while several other scores flattened or fluctuated (Table 9).</li>
-  </ul>
-  <p>Unlike the residual experiment, here loss alone would have <em>overstated</em> the broad benefit. The 25% result is a tested allocation, not a rule for sizing the released model.</p>
+  <h2 id="qsa">2. The checkpoint changes the verdict on sparse attention</h2>
+  <p>In the 35B-A3B experiment in Fig. 5b, switching on <a href="../transformer/sparse-attention.html#csa">Qwen Sparse Attention (QSA)</a> immediately after dense initialization hurt retrieval. After the backbone and indexer trained together, RULER recovered to the full-attention level even with few indexer heads.</p>
+  <p>That reverses the interpretation of an early failure. Testing only the first checkpoint would mix up two explanations: the indexer may be too small, or the backbone may not yet use the selected positions effectively. To compare head counts, compare <em>adapted</em> checkpoints at the same training stage. The recovery shows that adaptation matters; it does not identify whether the backbone or the indexer changed more.</p>
 
-  <h2 id="training">5. Refit the optimizer and test its limits</h2>
-  <p><a href="../foundations/optimizers.html#muon">Muon</a> orthogonalizes updates to matrices. A fused storage layout can hide several unrelated maps, so the trainer splits attention and GDN input gradients by head and the expert's first projection into gate and up halves before running eight Newton–Schulz steps. It then restores the fused layout.</p>
-  <p>The router became unstable early with Muon. It stayed on AdamW, as did the token embeddings, output head and low-rank GR projections. The n-gram tables used Adam without weight decay. For the Muon matrices, Qwen's Canzona partitioner balances estimated orthogonalization work rather than parameter count, reconstructs sharded matrices across tensor-parallel ranks, and the trainer captures the many small updates in a CUDA graph (§3.1).</p>
-  <h3>Separate the production recipe from the stress test</h3>
-  <p><strong>Production choice.</strong> The new model and optimizer favored a higher learning rate and larger batch after <a href="../transformer/scaling-laws.html#hyperparams">refitting the scaling laws</a>. Ramping the batch from 6.3M to 25.2M tokens cost 18.8% more optimizer steps at the same token budget, without better final loss. The team dropped <em>batch-size</em> warmup, not learning-rate warmup.</p>
-  <p><strong>Stress test.</strong> On a 28-layer 25B-A3B proxy, the team held the learning rate at four times the optimum instead of decaying it. A spike meant loss more than 0.1 above a 201-step rolling median. The Qwen3.5-style AdamW baseline had 183 spikes per 10,000 steps; Muon with GR had zero. Both Muon runs stayed below the 0.5 gradient clipping threshold. This tests the combined recipe under stress, not the isolated contribution of GR or a recommended learning rate (§3.3).</p>
+  <h3 id="retrieval">Averages hide a reversal with context length</h3>
+  <p>On eight-needle MRCR, subtract full attention from QSA at each length instead of comparing the overall retrieval average. The sign changes between the two middle measurements.</p>
+  <div class="table-wrap">
+    <table>
+      <caption>Table 3 · Difference in MRCR score, in points. Each column is a measured length, not a range.</caption>
+      <thead><tr><th scope="col">128K</th><th scope="col">256K</th><th scope="col">512K</th><th scope="col">1M</th></tr></thead>
+      <tbody><tr><td>−1.16</td><td>−1.20</td><td>+9.87</td><td>+5.73</td></tr></tbody>
+    </table>
+  </div>
+  <p>The advantage shrinks again at 1M. These four measurements cannot locate an exact crossover or justify “the longer the better.” RULER uses length <em>ranges</em> in the same table, so its 512K–1M score is not a second measurement at 1M.</p>
 
-  <h2 id="serving">6. When can the model reuse an index?</h2>
-  <p><strong>Across layers:</strong> two successive global layers have three GDN layers between them. In the 35B-A3B experiment, reusing one selection across that gap left IndexShare below the full-attention RULER score at half the estimated indexer latency. Compressing keys within each layer matched the baseline at a quarter of the latency (Fig. 5a). Compare <a href="glm-5.html">GLM-5</a>, where the layers sharing indices are adjacent.</p>
-  <p><strong>Across draft steps:</strong> the <a href="../transformer/multi-token-prediction.html#draft">multi-token prediction (MTP) module</a> can reuse selected positions while drafting nearby tokens. In four-step speculative decoding across five benchmarks, mean accepted length was 4.06 with full attention and 4.07 with QSA plus reuse (Table 4). There is no QSA-without-reuse row. This comparison measures acceptance, not the speedup attributable to reuse.</p>
-  <p><strong>Where speed was measured:</strong> at 1M context, Qwen reports 7.6× faster chunked prefill and 4.9× faster decode for the attention module, including indexing, versus FlashInfer paged GQA. Decode included three additional MTP steps (Fig. 6). These are not whole-request speedups. Separately, the FlashQLA training kernels sped up GDN by 2–3× forward and about 2× backward over the tested FLA Triton kernels (§2.1.1).</p>
+  <h2 id="serving">3. Did reusing draft indices make decoding faster?</h2>
+  <p>Table 4 answers a narrower question: did the draft tokens still get accepted? Unlike <a href="glm-5.html#indexshare">sharing indices between layers</a>, Flash-Next reuses a selection across successive <a href="../transformer/multi-token-prediction.html#draft">multi-token prediction steps</a>. Four-step drafting produced almost the same mean accepted length with full attention (4.06) and QSA plus reuse (4.07). Across the five tasks the largest change was +0.03 on MT-Bench.</p>
+  <p>Figure 6 times an attention module under a different protocol. Its decode run uses batch size four and three additional draft steps. Its prefill run uses one request and 16K-token chunks. Neither comparison holds QSA fixed and switches only reuse on and off.</p>
+  <p class="note"><strong>The missing experiment:</strong> run the same QSA drafter twice, recomputing the index each step in one run and reusing it in the other. Hold prompts, batch size, draft depth, verifier and hardware fixed. Report accepted length <em>and</em> verified tokens per second. A cheaper draft is useful only if the saved work survives verification.</p>
 
-  <h2 id="evaluation">7. What improved, and against which baseline?</h2>
-  <h3 id="retrieval">Same model, different attention</h3>
-  <p>Switch between two retrieval tests. RULER averages over context ranges. The eight-needle MRCR test uses individual lengths and asks the model to distinguish similar requests in a long conversation.</p>
+  <h2 id="evaluation">4. The same eight tasks, three different questions</h2>
+  <p>Eight task names appear in both Tables 2 and 11. Switch the comparison below. Each bar is a subtraction <em>within one table</em>; even the Flash-Next scores differ between tables. Use Table 2 to judge the sparse conversion and Table 11 to compare finished base models.</p>
   <figure class="figure">
-    <label for="benchmark">Retrieval test</label>
-    <select id="benchmark"><option value="mrcr">MRCR · 8 needles</option><option value="ruler">RULER</option></select>
-    <canvas id="plot-retrieval" role="img" aria-label="Full attention and QSA scores by context length. Exact values in the table below."></canvas>
+    <label for="comparison">Comparison</label>
+    <select id="comparison">
+      <option value="1">QSA vs. full attention</option>
+      <option value="2">Base vs. Qwen3.8-27B</option>
+      <option value="3">Base vs. Qwen3.7-Plus</option>
+    </select>
+    <canvas id="plot-tasks" role="img" aria-label="Task score differences in points. Exact values in the table below."></canvas>
     <div class="legend">
-      <span class="legend-item"><span class="lg" style="--c:var(--accent)"></span>Full attention</span>
-      <span class="legend-item"><span class="lg" style="--c:var(--teal)"></span>QSA</span>
+      <span class="legend-item"><span class="lg" style="--c:var(--teal)"></span>Higher score</span>
+      <span class="legend-item"><span class="lg" style="--c:var(--accent)"></span>Lower score</span>
     </div>
-    <figcaption class="figure-caption"><strong>The longest prompts expose the difference.</strong> At 512K, QSA gains 9.87 points on MRCR, but still scores only 40.53. A high RULER average over the same region does not imply reliable recall on the harder task.</figcaption>
+    <figcaption class="figure-caption"><strong>Watch MATH, MultiPL-E and MMMLU.</strong> All three reverse direction between the sparse conversion and the comparison with Plus. The axis stays fixed. Differences are score points, not relative percentages or significance estimates.</figcaption>
   </figure>
   <details>
-    <summary>Exact scores and context ranges (Table 3)</summary>
+    <summary>All eight comparisons in points (Tables 2 and 11)</summary>
     <div class="table-wrap">
       <table>
-        <thead><tr><th scope="col">Test</th><th scope="col">Context</th><th scope="col">Full attention</th><th scope="col">QSA</th></tr></thead>
-        <tbody id="mrcr">
-          <tr><th scope="row">MRCR</th><td>128K</td><td>97.14</td><td>95.98</td></tr>
-          <tr><th scope="row">MRCR</th><td>256K</td><td>94.20</td><td>93.00</td></tr>
-          <tr><th scope="row">MRCR</th><td>512K</td><td>30.66</td><td>40.53</td></tr>
-          <tr><th scope="row">MRCR</th><td>1M</td><td>20.71</td><td>26.44</td></tr>
-        </tbody>
-        <tbody id="ruler">
-          <tr><th scope="row">RULER</th><td>≤128K</td><td>99.84</td><td>99.89</td></tr>
-          <tr><th scope="row">RULER</th><td>128–256K</td><td>99.81</td><td>99.62</td></tr>
-          <tr><th scope="row">RULER</th><td>256–512K</td><td>97.65</td><td>98.95</td></tr>
-          <tr><th scope="row">RULER</th><td>512K–1M</td><td>90.08</td><td>93.00</td></tr>
+        <thead><tr><th scope="col">Task</th><th scope="col">QSA − full</th><th scope="col">Flash-Next-Base − 27B-Base</th><th scope="col">Flash-Next-Base − Plus-Base</th></tr></thead>
+        <tbody id="tasks">
+          <tr><th scope="row">MMLU-Pro</th><td>+0.8</td><td>+4.63</td><td>+2.33</td></tr>
+          <tr><th scope="row">SuperGPQA</th><td>+0.4</td><td>+6.50</td><td>+2.94</td></tr>
+          <tr><th scope="row">MATH</th><td>+1.8</td><td>+12.24</td><td>-1.60</td></tr>
+          <tr><th scope="row">GSM8K</th><td>+1.2</td><td>+0.11</td><td>+0.34</td></tr>
+          <tr><th scope="row">BBH</th><td>+1.2</td><td>+1.31</td><td>+1.46</td></tr>
+          <tr><th scope="row">MMMLU</th><td>-0.7</td><td>+5.12</td><td>+0.33</td></tr>
+          <tr><th scope="row">EvalPlus</th><td>+1.5</td><td>+2.71</td><td>+0.70</td></tr>
+          <tr><th scope="row">MultiPL-E</th><td>+1.4</td><td>+4.59</td><td>-2.59</td></tr>
         </tbody>
       </table>
     </div>
   </details>
-  <h3>Different base models, different training budgets</h3>
-  <p>Flash-Next-Base beat Qwen3.8-27B-Base on all 14 tasks and Qwen3.7-Plus-Base (397B total, 17B active) on eight. Against Plus it gained 3.91 points on MGSM but lost 2.59 on MultiPL-E. The team estimates roughly one ninth of Plus's training FLOPs from about one third the active parameters and one third the tokens (Table 11).</p>
-  <p>That comparison changes both the model and the training budget. It cannot assign the savings to one component, predict wall-clock cost, or establish chat or agent quality. The report describes architecture choices and selected training runs, not a complete data mixture or reproducible post-training recipe.</p>
+  <p>For MATH, the conversion experiment compares 71.6 with 69.8. The base-model comparison uses 72.78 for Flash-Next and 74.38 for Plus. Subtracting 69.8 from 72.78 would silently switch experiments. The paper does not establish that the difference between those two runs is the effect of any single change.</p>
+  <p>MMMLU gives the opposite warning: winning against another base model can hide a regression in one component experiment. Neither comparison measures the performance of a post-trained assistant.</p>
 
-  <h2 id="sources">Sources and related models</h2>
+  <h2 id="sources">Sources</h2>
   <ul>
-    <li>Qwen Team, <a href="https://github.com/QwenLM/Qwen4/blob/main/tech_report.pdf">On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability</a> (August 26, 2026). All tables and figures cited above refer to this report; scores and timings are the authors' measurements.</li>
-    <li><a href="https://github.com/QwenLM/Qwen4#qwen38-flash-next">Qwen release overview</a> — naming, preview relationship and parameter counts. The repository also hosts later releases.</li>
-    <li>Compare <a href="qwen-3-5.html#stack">Qwen3.5's hybrid stack</a> and <a href="kimi-k3.html">Kimi K3's approach to residuals</a> to separate choices about sequence length from choices about depth.</li>
+    <li>Qwen Team, <a href="https://github.com/QwenLM/Qwen4/blob/main/tech_report.pdf">On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability</a> (August 26, 2026). Figures 5, 6 and 13; Tables 2–4 and 11. Differences and shares above are calculated from the authors' rounded values.</li>
+    <li><a href="https://github.com/QwenLM/Qwen4#qwen38-flash-next">Qwen release overview</a> — naming and design relationship. The report's measurements are for Flash-Next and its experimental variants, not Qwen4.</li>
   </ul>
 </main>
 <footer><a href="../index.html#models-qwen">← Qwen family</a> &middot; <a href="#model-context">Back to model map ↑</a></footer>
 <script>
-  const canvas = document.getElementById('plot-retrieval');
-  const benchmark = document.getElementById('benchmark');
+  const canvas = document.getElementById('plot-tasks');
+  const comparison = document.getElementById('comparison');
+  const rows = Array.from(document.getElementById('tasks').rows);
 
-  // Plot the four reported measurements, not an interpolated context-length curve.
-  function drawPlot(canvas, rows) {
+  function drawPlot(canvas, column) {
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
@@ -232,47 +188,45 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const style = getComputedStyle(canvas);
     const color = name => style.getPropertyValue(name).trim();
-    const left = 32, top = 16, bottom = h - 30;
-    const step = (w - left - 4) / rows.length;
-    const bar = Math.min(36, step * 0.32);
-    const y = score => bottom - score / 100 * (bottom - top);
+    // Leave room for task names and signed values outside the fixed score axis.
+    const left = 76, right = w - 48, top = 14, bottom = h - 30;
+    const step = (bottom - top) / rows.length;
+    const x = points => left + (points + 3) / 16 * (right - left);
     ctx.font = '11px system-ui, sans-serif';
-    ctx.textAlign = 'right';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = color('--muted');
-    for (let score = 0; score <= 100; score += 20) {
-      ctx.strokeStyle = color(score ? '--border' : '--muted');
+    for (const tick of [-3, 0, 3, 6, 9, 12]) {
+      ctx.strokeStyle = color(tick ? '--border' : '--muted');
       ctx.beginPath();
-      ctx.moveTo(left, y(score));
-      ctx.lineTo(w - 4, y(score));
+      ctx.moveTo(x(tick), top);
+      ctx.lineTo(x(tick), bottom);
       ctx.stroke();
-      ctx.fillText(score, left - 6, y(score));
+      ctx.fillText(tick, x(tick), bottom + 16);
     }
-    ctx.textAlign = 'center';
-    Array.from(rows).forEach(({cells}, i) => {
-      ctx.fillText(cells[1].textContent, left + (i + 0.5) * step, bottom + 16, step - 4);
+    rows.forEach(({cells}, i) => {
+      const y = top + (i + 0.5) * step;
+      const label = cells[column].textContent;
+      const score = Number(label);
+      ctx.fillStyle = color('--text');
+      ctx.textAlign = 'right';
+      ctx.fillText(cells[0].textContent, left - 6, y);
+      ctx.fillText(label, w - 2, y);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, top, right - left, bottom - top);
+      ctx.clip();
+      ctx.fillStyle = color(score < 0 ? '--accent' : '--teal');
+      ctx.fillRect(x(0), y - 9, x(score) - x(0), 18);
+      ctx.restore();
     });
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(left, top, w - left, bottom - top);
-    ctx.clip();
-    Array.from(rows).forEach(({cells}, i) => {
-      const center = left + (i + 0.5) * step;
-      ['--accent', '--teal'].forEach((series, j) => {
-        const valueY = y(Number(cells[j + 2].textContent));
-        ctx.fillStyle = color(series);
-        ctx.fillRect(center + (j ? 2 : -bar - 2), valueY, bar, bottom - valueY);
-      });
-    });
-    ctx.restore();
   }
 
   function render() {
-    const group = document.getElementById(benchmark.value);
-    canvas.setAttribute('aria-label', `${group.rows[0].cells[0].textContent}: full attention and QSA scores by context length, from 0 to 100. Exact values in the table below.`);
-    drawPlot(canvas, group.rows);
+    canvas.setAttribute('aria-label', `${comparison.selectedOptions[0].textContent}: task score differences in points. Exact values in the table below.`);
+    drawPlot(canvas, Number(comparison.value));
   }
-  benchmark.addEventListener('change', render);
+  comparison.addEventListener('change', render);
   let raf;
   window.addEventListener('resize', () => {
     cancelAnimationFrame(raf);
