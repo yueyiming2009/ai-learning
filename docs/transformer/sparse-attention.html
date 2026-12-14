@@ -434,6 +434,7 @@
     <a href="#training">Training it</a>
     <a href="#cost">The cost</a>
     <a href="#csa">To summaries</a>
+    <a href="#qsa">QSA masks</a>
     <a href="#tradeoffs">Trade-offs</a>
     <a href="#summary">Summary</a>
   </div>
@@ -629,31 +630,53 @@
     scans along the sequence — by mid-2026, the indexer's linear term is the most-attacked quantity
     in frontier attention design.
   </p>
+  <h3 id="qsa">Qwen Sparse Attention: two masks and two kinds of pooling</h3>
   <p>
-    Qwen3.8-Flash-Next's <strong>Qwen Sparse Attention (QSA)</strong> (<a href="https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/main/tech_report.pdf">report</a>, Aug 2026)
-    is the third data point, and the first head-to-head. It takes V4's route — compress what the
-    indexer scans — but applies it to the <em>indexer's keys only</em>: keys are average-pooled in
-    blocks of \(r = 4\) <em>before</em> partial RoPE, so each block is summarized as content first and
-    then given a single block-level position \(p_b\) (averaging tokens with different rotary phases is
-    the thing to avoid), then scored block-causally by a 4-query-head / 1-key-head MQA indexer with
-    ReLU-summed similarities. Core attention still reads raw tokens: the \(K = 2048\) budget becomes
-    \(\lceil K/r \rceil = 512\) blocks plus the tail of the current block. Indexer cost
-    \(O(n^2) \to O(n^2/r)\); kernel-level attention speedups of 7.6× prefill and 4.9× decode at 1M
-    against paged GQA. It was added at continued pretraining on 256K sequences — 1,000 indexer-only
-    steps (≈2B tokens, KL to the max-pooled teacher attention), then 8,000 joint steps (≈200B tokens)
-    — and matches or beats full attention on seven of eight short benchmarks (75.9 → 76.8) while
-    scoring <em>higher</em> than dense past 512K (RULER 90.1 → 93.0; 8-needle MRCR 30.7 → 40.5 at
-    512K, 20.7 → 26.4 at 1M).
+    In <a href="https://github.com/QwenLM/Qwen4/blob/a2d8b7b6ebc9500b13725877f2cefacae5e72e25/tech_report.pdf">Flash-Next §2.1.2</a>
+    (Fig. 3, Eqs. 12–16), compression affects the <em>indexer's keys</em>. Selection returns
+    positions, not pooled values. The main attention uses its own normalized, partially rotated
+    queries and keys and the original token values at those positions. A separate sigmoid gate
+    modulates the result before the output projection.
   </p>
-  <p>
-    The result that bears on the depth-axis answer: in a 3:1 GDN hybrid, Qwen ran training-aware
-    IndexShare as the baseline and found it stays <em>below</em> the full-attention RULER score at a
-    relative indexer latency of 0.5, while QSA matches full attention at 0.25. The reason is
-    structural. IndexShare's premise — adjacent layers attend to overlapping sets — holds when the
-    sparse layers <em>are</em> adjacent; in a hybrid they sit three recurrent layers apart, and
-    inter-layer index similarity drops. Amortizing across depth is an all-attention-stack answer;
-    hybrids compress within the layer.
-  </p>
+  <ol>
+    <li><strong>Project and position.</strong> For a length-\(n\) sequence, the indexer projects
+      each hidden vector into four 128-dimensional query heads and one shared 128-dimensional key.
+      RMS-normalize each query. Average each non-overlapping group of \(r=4\) projected keys,
+      then RMS-normalize it. Rotate 64 of 128 coordinates, using token position \(i\) for the
+      query and block start \(br\) for key \(b\). Pooling first avoids mixing rotary phases.</li>
+    <li><strong>Mask before ranking.</strong> The score grid has \(n\) rows and
+      \(\lfloor n/r\rfloor\) columns. For zero-based \(i,b\), a block is eligible only if
+      \(br+r-1\le i\). Otherwise its score is negative infinity, not zero. On eligible blocks use
+      \(I_{ib}=\sum_h\max(0,q_i^h\cdot\bar k_b)\). Clamping after summing would let a negative
+      head cancel a positive one. The full scan still costs \(O(n^2/r)\), quadratic for fixed \(r\).</li>
+    <li><strong>Expand the winners.</strong> Take up to \(\lceil K/r\rceil\) eligible blocks.
+      Expand them back to token indices, truncate the expanded part to \(K\), then include every
+      position from \(r\lfloor(i+1)/r\rfloor\) through \(i\) (Eq. 19). This tail is empty at a
+      block boundary. With \(K=2048\), 512 full blocks plus a tail can yield 2,051 tokens.
+      The report does not specify a tie-break or truncation order for non-divisible budgets.</li>
+  </ol>
+  <p><strong>Trace a row.</strong> Set \(K=8\) for illustration. At \(i=13\), blocks 0–2 are
+    complete; block 3 would include future tokens 14 and 15. If the scores are (2, 1, 3), the
+    core can read positions 0–3 and 8–13. Masking future tokens only <em>after</em> ranking
+    would already have leaked information through the pooled key. At \(i=2\) there are no
+    complete blocks: attend to 0–2 and do not normalize an empty vector of teacher targets.
+    The paper restricts the loss to complete blocks but does not specify empty-row reduction.</p>
+  <h4>Distillation pools probabilities, not keys</h4>
+  <p>Sum the teacher's softmax attention probabilities across heads and normalize the token row
+    to unit sum. Take the <em>maximum</em> probability in each eligible block, so a single salient
+    token can retain its block. Normalize those maxima again. If they are (0.30, 0.10, 0.20),
+    the teacher distribution is (1/2, 1/6, 1/3). In dense warmup compare it with the softmax of
+    all eligible scores. In sparse training, with winners 0 and 2 above, the teacher becomes
+    (0.60, 0.40) and the student is softmax(2, 3). The tail participates in core attention,
+    not this block loss.</p>
+  <p>Both stages average \(D_{\mathrm{KL}}(\text{teacher}\Vert\text{student})\) over queries
+    (Eqs. 17–20). Restricting <em>both</em> distributions matters: the selected-only loss cannot
+    directly penalize a high-mass block that was never selected. Dense warmup supplies that
+    broader supervision. Qwen fuses sparse attention and the auxiliary KL computation to avoid
+    writing large intermediates. See the <a href="../models/qwen.html#qsa">training schedule
+    and block-size sweep</a> and the <a href="../models/qwen.html#serving">separate indexer and
+    attention timings</a>. Whether <a href="../models/glm-5.html#indexshare">sharing a selection
+    across layers</a> works instead depends on overlap between those layers, not the model label.</p>
 
   <h3 id="msa2">Computing a selection early is different from reusing it</h3>
   <p><a href="../models/minimax-m4.html#architecture">MiniMax-M4</a> (§2.1) separates three scales:
@@ -751,10 +774,9 @@
   </p>
   <p>
     One caveat on the selection column. The miss is discrete, but it need not be <em>net</em>
-    negative: QSA scores higher than its own dense baseline beyond 512K (§6), which reads as a hard
-    top-\(k\) over block summaries also acting as a denoiser at lengths where dense softmax spreads
-    its mass thinly. "Conditional on the indexer" is the right framing for tail risk, not for
-    average accuracy.
+    negative: <a href="../models/qwen.html#retrieval">QSA beat its dense baseline on the
+    longest retrieval tests</a>. Filtering distractors is one possible explanation. The
+    comparison does not isolate that mechanism, and the shorter MRCR tests went the other way.
   </p>
 
   <h2 id="summary">8. Summary</h2>

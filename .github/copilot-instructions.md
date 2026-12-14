@@ -60,7 +60,7 @@ EOF
 ## Key conventions
 
 - The **folder under `docs/` is the page's domain**. Do not place content HTML directly in `docs/`; only `docs/index.html` should live there at the top level.
-- `docs/models/` owns model-centered pages, grouped by family in the index. Architecture, data/training recipe, systems choices, evaluation, and disclosure limits belong together on one canonical page per model or closely related release series. Generic mechanisms and framework/experiment walkthroughs remain in their component domains.
+- `docs/models/` defaults to **one canonical page and one index card per model family**. Extend the family guide with anchored release/variant sections for architecture, training, systems, evaluation and disclosure limits. Keep reusable mechanisms in their component domains. Only split out a substantial, distinct walkthrough with explicit approval; follow the add-page skill for existing split families and redirects.
 - `docs/evaluation/` owns reusable measurement principles, model/agent evaluation protocols, and evaluation-only walkthroughs. Reward optimization stays under RL and named-model results under Models; cross-link rather than duplicate them.
 - Label family relationships explicitly: checkpoint initialization, teacher-data transfer, design reuse, and release succession are not interchangeable. Do not infer weight ancestry from a name or shared architecture.
 - Moved model URLs retain small `noindex` redirect pages that preserve query strings and fragments, with a canonical link and a visible fallback link. Preserve old section IDs in the destination; index only the canonical model page.

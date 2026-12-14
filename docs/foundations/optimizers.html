@@ -686,26 +686,34 @@ optimizer.step()</code></pre>
     <a href="https://arxiv.org/abs/2309.14322" style="color:inherit;">small-scale proxies</a>: reproduce
     large-scale instabilities in a moderate model by <strong>holding the learning rate constant at
     2× and 4× its optimum</strong> (no decay — this simulates a production run's long stay at peak LR)
-    on a 28-layer MoE, all runs at the same batch size and a clip threshold \(	au=0.5\). Three metrics:
+    on a 28-layer 25B-A3B MoE, all runs at the same batch size and a clip threshold \(\tau=0.5\). Three metrics:
     <em>loss spikes</em> (a step whose loss exceeds a 201-step rolling median by more than 0.1),
     the <em>p99.9 pre-clip gradient norm</em> plus the count of threshold crossings, and the
     <em>per-block maximum activation</em>. Results at 4×: AdamW on the previous (Qwen3.5) structure
-    spikes 183 times per 10k steps and engages the clipper on 213 of 19,932 steps — clipping
-    continuously; Muon on the same structure never crosses the threshold; Muon plus a gated residual
+    spikes 183 times per 10k steps and engages the clipper on 213 of 19,932 steps (1.07%).
+    Loss spikes and clip events are different counts. Muon on the same structure never crosses the threshold; Muon plus a gated residual
     records <strong>zero</strong> loss spikes. (At 2× the gap is already visible: 4.3 vs 0.2 spikes per
     10k steps.) A single-variable pair isolates the gate: at 3× the optimum with AdamW held fixed, the
     gate alone cuts spikes from 32.0 to 3.2 per 10k steps and threshold crossings from 256 to 20.
     <br><br>
-    The lesson for this section: <strong>the clipper is a symptom counter, not the fix</strong>. What
-    removed the spikes was architectural — a multiplicative gate on the residual read (see
-    <a href="../transformer/hyper-connections.html" style="color:inherit;">the residual-stream
-    page</a>) — not a tighter \(	au\). The report's reading is that high-LR training needs a rescaling
+    <strong>Read each figure against its own control.</strong> Fig. 10 holds the rate at 0.004
+    or 0.008 (2× and 4×); the panels span different step counts. In Fig. 11 at 2×, ungated Muon
+    has a higher typical norm and larger layer-averaged MLP maxima than AdamW, yet fewer loss
+    spikes. Adding GR reduces the excursions. A high median alone is a poor restart signal.
+    Fig. 12 instead fixes AdamW, structure and data order, and labels 0.012 as 3×, with ungated
+    controls at 0.004 and 0.008. Those labels imply a different reference rate; do not combine
+    the two sweeps. At layer 20, ungated outliers rise roughly with rate, while the gated run
+    at 0.012 falls below the ungated 0.004 trace. This isolates GatedNorm, not the whole
+    <a href="../transformer/hyper-connections.html#gated-residual" style="color:inherit;">GR design</a>.
+    The report's reading is that high-LR training needs a rescaling
     mechanism somewhere: without an explicit gate the network grows activation outliers to supply it,
     and that is what makes it fragile. In the production-scale learning-rate runs (48-layer 156B-A7B — see
     <a href="../transformer/scaling-laws.html#hyperparams" style="color:inherit;">hyperparameter
     scaling laws</a>) clipping never engaged after warmup in any run; the maximum pre-clip norm reached
     28% of the threshold at the predicted optimum versus 51% under the old, smaller-batch recipe.
-    Source: Qwen Team, <a href="https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/main/tech_report.pdf" style="color:inherit;">"On the Design of Qwen3.8-Next Architecture"</a> (Aug 2026), §3.3.
+    Source: Qwen Team, <a href="https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/main/tech_report.pdf" style="color:inherit;">"On the Design of Qwen3.8-Next Architecture"</a> (Aug 2026), §§3.2–3.3.
+    Compare the <a href="../models/qwen.html#training">matched production runs</a> before
+    attributing a stable full run to the gate alone.
   </div>
 
   <h3 id="activation-gradient-clipping">Clip activation gradients, then trace the outliers</h3>
@@ -921,8 +929,9 @@ optimizer = torch.optim.AdamW([
     speed but because the more accurate orthogonalization reduced both the magnitude and the frequency of
     gradient-norm spikes in the stress test (§5); and the \(\epsilon\) in the Frobenius normalization
     that precedes the iteration is \(10^{-14}\). After orthogonalization the result is scaled by
-    \(\gamma(A,B) = 0.2\sqrt{\max(A,B)}\) for a parameter of shape \(A\times B\), which makes the RMS
-    of the update independent of the matrix shape — the concrete form of the scale-matching note below.
+    \(\gamma(A,B) = 0.2\sqrt{\max(A,B)}\) for a parameter of shape \(A\times B\).
+    That targets shape-independent RMS in the full-rank polar limit; see
+    <a href="#muon-m4">why finite iterations can miss it</a>.
   </p>
 
   <h3>Muon is a hybrid: it does not replace AdamW everywhere</h3>
@@ -990,7 +999,9 @@ optimizer = torch.optim.AdamW([
       the <em>whole</em> matrix, so it mixes directions belonging to unrelated sub-blocks — a query head's
       update is rebalanced against a value head's.</li>
     <li><strong>Wrong shape scale.</strong> \(\gamma(A,B) = 0.2\sqrt{\max(A,B)}\) is computed from the
-      concatenated shape instead of the true operator shape, so every sub-block moves at the wrong rate.</li>
+      concatenated shape instead of the true operator shape. Stacking two square maps doubles
+      the long side and inflates this multiplier by \(\sqrt{2}\); if the long side stays
+      unchanged the scale is unchanged, but mixing directions is still a problem.</li>
   </ul>
   <p>
     Qwen3.8-Next therefore splits the fused <em>gradient</em> before orthogonalization, runs NS on each
@@ -1024,8 +1035,9 @@ optimizer = torch.optim.AdamW([
   <h3 id="muon-systems">Systems cost</h3>
   <p>
     The NS iteration costs \(\approx 4K\,\max(A,B)\,\min(A,B)^2\) FLOPs for \(K\) steps on an
-    \(A\times B\) matrix — it scales with <em>matrix shape</em>, cubic in the shorter side, not with
-    parameter count. That clashes with Megatron's sharding twice over. Under data parallelism, Megatron's
+    \(A\times B\) matrix — it depends on <em>matrix shape</em>, not just parameter count.
+    It is quadratic in the short side at fixed long side,
+    cubic when both dimensions scale together. That clashes with Megatron's sharding twice over. Under data parallelism, Megatron's
     equal-<em>element</em> partition of the optimizer state gives ranks equal parameter counts but wildly
     unequal NS work, leaving severe stragglers; under tensor parallelism no single rank owns a full matrix
     to orthogonalize at all. Qwen's <a href="https://arxiv.org/abs/2602.06079" style="color:var(--accent);"><em>Canzona</em></a> framework decouples logical optimizer assignment from
@@ -1038,6 +1050,15 @@ optimizer = torch.optim.AdamW([
     sub-matrices, and the optimizer step becomes a long chain of tiny kernels bounded by launch latency
     rather than arithmetic — so the whole step is captured in a <a href="../systems/cuda-graphs.html"><strong>CUDA graph</strong></a>.
   </p>
+
+  <p><strong>Worked placement check.</strong> Under that estimate, a 4096 × 1024 map and a
+    2048 × 2048 map each contain 4,194,304 elements. At eight steps they cost about 137 and
+    275 GFLOPs respectively. The work per element is \(4K\min(A,B)\); assigning one map to
+    each of two owners balances storage but leaves one with twice the arithmetic. Estimate work
+    <em>after</em> splitting logical maps, then balance across the available whole maps.
+    A rank cannot orthogonalize its local slice while waiting for the rest of that same map;
+    overlap must come from other ready maps. This is an arithmetic example, not a measured
+    twofold step-time gap. See <a href="../models/qwen.html#flash-path">Flash-Next's training path</a>.</p>
 
   <h3 id="muon-mai">MAI-Base-2: temporarily own whole momentum matrices</h3>
   <p>

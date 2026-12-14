@@ -15,7 +15,7 @@ MAI-Base-1 development through independent specialist climbs, self-distillation 
 consolidation, and final evaluation.
 
 **Explore a model family:** [Models & Families](https://yueyiming2009.github.io/ai-learning/#models)
-groups architecture and training coverage into one canonical model/release-series page, with
+groups architecture and training by family, with
 explicit lineage labels and links to related models.
 
 **Explore a component:** use the reference domains below. Pre-training is a stage,
@@ -198,8 +198,8 @@ reward-to-advantage audit; backend deployment and GPU training are not execution
 
 ### 06 · Models & Families — [docs/models/](docs/models/)
 
-Architecture and training walkthroughs share one canonical page per model or closely related
-release series. Each page has a family/lineage map, links to its architecture and training
+Use one canonical page per model family by default. Add releases as sections unless a distinct,
+substantial walkthrough warrants an approved split. Each page has a family/lineage map, links to its architecture and training
 coverage, and explicit evidence limits. Generic algorithms and framework walkthroughs remain
 in their own domains.
 
@@ -209,7 +209,7 @@ in their own domains.
 | Microsoft MAI | [Thinking-1](docs/models/mai-thinking-1.html) covers Base-1 through specialist consolidation; [Base-2](docs/models/mai-base-2.html) is a later pre-training/co-design case, not Thinking-1's base. |
 | Mistral | [Mistral Large 4 / Le Chonk](docs/models/mistral-large-4.html) connects a source-pinned block diagram, indexed MLA and KV/index reuse, full-width experts, analytical cache budgets, and the preview → additional RL → release story. |
 | Meta Muse | [Muse Spark Open](docs/models/muse-spark-open.html) combines media-bank fusion, local/global gated GQA, residual gates, compressed experts, memory budgets, and a pinned public SFT customization path; it keeps original-training unknowns separate. |
-| Qwen | The [Qwen family guide](docs/models/qwen.html) connects Qwen3-Next, [Qwen3.5 architecture and SFT sharding](docs/models/qwen.html#qwen-3-5), and [Flash-Next ablations](docs/models/qwen.html#flash-next). Extend this guide for new Qwen releases unless a distinct, substantial walkthrough warrants a separate page. |
+| Qwen | The [Qwen family guide](docs/models/qwen.html) connects Qwen3-Next, [Qwen3.5 architecture and SFT sharding](docs/models/qwen.html#qwen-3-5), and [Flash-Next ablations](docs/models/qwen.html#flash-next). |
 | Kimi | [K3](docs/models/kimi-k3.html) connects its hybrid architecture to multimodal pre-training, nine domain/effort teachers, token-reward MOPD, and persistent long-horizon RL state. |
 | GLM | [GLM-5 / 5.2](docs/models/glm-5.html) shares a release-series page with architectural changes and training/serving notes. |
 | MiniMax | [M2.5](docs/models/minimax-m2-5.html) chose full attention; [M4](docs/models/minimax-m4.html) connects sparse retrieval and SSD-backed serving to parallel specialist training and consolidation. This compares releases, not checkpoint ancestry. |

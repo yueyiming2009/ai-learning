@@ -505,7 +505,7 @@
   <aside class="model-map" id="model-context" aria-label="Model identity, lineage, and coverage">
     <p><strong><a href="../index.html#models-qwen">Models &amp; Families</a> &middot; <a href="#testbed">Compare Qwen releases</a></strong></p>
     <p><strong><a href="#qwen-3-5">Qwen3.5</a>:</strong> <a href="#stack">Hybrid stack</a> · <a href="#parameters">Parameter counts</a> · <a href="#sft-memory">SFT memory</a> · <a href="#megatron">Megatron layouts</a> · <a href="#collective-paths">Communication costs</a></p>
-    <p><strong><a href="#flash-next">Qwen3.8-Flash-Next</a>:</strong> <a href="#training">Matched training runs</a> · <a href="#qsa">Sparse conversion</a> · <a href="#serving">Draft reuse</a> · <a href="#evaluation">Interactive benchmark comparison</a></p>
+    <p><strong><a href="#flash-next">Qwen3.8-Flash-Next</a>:</strong> <a href="#flash-path">Token path</a> · <a href="#training">Matched training runs</a> · <a href="#qsa">Sparse conversion</a> · <a href="#serving">Draft reuse</a> · <a href="#evaluation">Interactive benchmark comparison</a></p>
     <p>The release sequence shows design reuse, not checkpoint ancestry. The Qwen3.5 SFT examples are engineering estimates, not a reconstruction of the original training runs or budgets for other releases.</p>
   </aside>
 
@@ -521,7 +521,7 @@
       <tr><td>Scale</td><td>80B total / 3B active</td><td>397B / 17B</td><td>125B / 6B, plus 51B in <a href="../transformer/conditional-memory.html#placement">host n-gram tables at layer 2</a></td></tr>
       <tr><td>Depth × width</td><td>48 × 2048</td><td>60 × 4096</td><td>48 layers</td></tr>
       <tr><td>DeltaNet value heads</td><td>32</td><td>64</td><td>48 (sigmoid output gate)</td></tr>
-      <tr><td>Hybrid ratio, attention config</td><td colspan="2">identical — 3:1, GQA 2 KV heads @ 256, output gates, partial RoPE ¼</td><td>3:1 kept; full layers become <a href="../transformer/sparse-attention.html#csa">QSA</a> at CPT (top-2048 over 4-token blocks)</td></tr>
+      <tr><td>Hybrid ratio, attention config</td><td colspan="2">identical — 3:1, GQA 2 KV heads @ 256, output gates, partial RoPE ¼</td><td>3:1 kept; full layers become <a href="../transformer/sparse-attention.html#qsa">QSA</a> at continued pretraining (2,048 selected tokens plus the incomplete block)</td></tr>
       <tr><td>MoE config</td><td colspan="3">identical — 512 routed, top-10 + 1 shared</td></tr>
       <tr><td>Residual stream</td><td colspan="2">standard pre-norm</td><td><a href="../transformer/hyper-connections.html">Gated Residual</a> — 4 branches, elementwise gated read</td></tr>
       <tr><td>Optimizer</td><td colspan="2">AdamW</td><td>Muon alongside AdamW; refitted learning-rate and batch-size scaling laws</td></tr>
@@ -1848,9 +1848,39 @@ Backward:
   <p>
     Flash-Next-Base beat Qwen3.7-Plus-Base on eight of 14 benchmarks at roughly one ninth of
     the estimated training FLOPs (Table 11). That comparison changes both architecture and training
-    budget. To find out which individual choices helped, start with the <a href="#training">matched runs</a>,
-    then <a href="#evaluation">switch baselines</a> on the same eight tasks shared by Tables 2 and 11.
+    budget. To find out which choices helped, start with the <a href="#training">matched runs</a>,
+    then <a href="#evaluation">switch baselines</a> on the eight tasks common to Tables 2 and 11.
   </p>
+  <h3 id="flash-path">Follow one token through the changes</h3>
+  <p>In <a href="#sources">Fig. 1</a>, the token IDs start two operations: the usual embedding
+    lookup and a host fetch for the short phrases ending here. Layer 1 gives the second fetch
+    time to finish before layer 2 needs the rows. That overlap depends on knowing the IDs;
+    it cannot prefetch an expert choice that still depends on a later hidden state.
+    <a href="../transformer/conditional-memory.html#placement">Table 7 tests the placement</a>.
+    The 51B parameters in those tables are separate from the main model's
+    125B parameters and 6B active per token. They still consume storage and transfer bandwidth.</p>
+  <p>Within each four-layer group, the first three mixers update their own
+    <a href="../transformer/gated-deltanet.html#qwen">Gated DeltaNet states</a>. The fourth can
+    retrieve earlier token representations directly. Each mixer reads the four residual branches
+    once through its own gate and writes back its result; the MoE then performs a separate gated
+    read and write. A long path <a href="../transformer/hyper-connections.html#gr-paths">across
+    depth</a> can deliver an early feature to a global layer without itself retrieving a distant
+    token. The final read also supplies the normalization before the language-model head.</p>
+  <p>Three costs move independently. Training uses the <a href="../transformer/gated-deltanet.html#code">FlashQLA
+    kernels</a> and pays for <a href="../foundations/optimizers.html#muon-systems">whole-matrix optimizer
+    updates</a>. Long prefill benefits from ranking fewer keys. During decode, avoiding a full
+    residual-state read saves traffic even when the prompt is short. The kernel speedups
+    <a href="#serving">below</a> cannot be multiplied together to predict request latency.</p>
+  <p><strong>What loss would have missed.</strong> Dynamic residual reads and writes improved
+    the nine-task mean much more than their small loss change suggested
+    (<a href="../transformer/hyper-connections.html#gated-residual">Table 5</a>).
+    More n-gram rows kept lowering loss even where task scores flattened
+    (<a href="../transformer/conditional-memory.html#allocation">Tables 8–9</a>).
+    Two apparent shortcuts failed later: <a href="../transformer/hybrid-attention.html#placement">removing
+    rotary positions</a> increased non-termination, and restricting the residual read to two
+    branches hurt post-trained quality. The report gives no rates for those regressions.
+    Its open question (§5) is whether a <a href="../evaluation/evaluation-driven-training.html#operations">cheaper
+    intermediate evaluation</a> could predict that later ordering.</p>
   <h3 id="training">Three runs separate two changes</h3>
   <p>Figure 13 of the <a href="#sources">Flash-Next report</a> compares the first 276B tokens of three production-scale runs. The team kept the data order, learning-rate schedule and optimizer fixed. That last control matters: even the Qwen3.5 baseline in this experiment uses <a href="../foundations/optimizers.html#muon">Muon</a>.</p>
   <div class="table-wrap">
@@ -1866,11 +1896,50 @@ Backward:
   </div>
   <p id="residual"><strong>Which step mattered most depends on the metric.</strong> A → B accounts for 0.227 of the 0.232 drop in the 99.9th percentile, about 98%, but only 0.026 of the 0.058 loss reduction, about 45%. The largest change in rare gradient excursions came first; the larger loss improvement came second. These are differences along this particular sequence of runs, not universal contribution percentages.</p>
   <p id="memory"><strong>Can we credit the remaining 0.032 to n-gram memory?</strong> B → C changes both the <a href="../transformer/hyper-connections.html#gated-residual">residual read</a> and the <a href="../transformer/conditional-memory.html#allocation">n-gram memory</a>. To isolate memory at this scale, the missing comparison is run C with the same refined read but no n-gram layer. The separate allocation experiments do not supply that control.</p>
-  <p>For a different question, whether the recipe tolerates an unusually high learning rate, see the <a href="../foundations/optimizers.html#clipping">stress tests</a>. Figure 13 instead checks whether the improvement survives at the <a href="../transformer/scaling-laws.html#hyperparams">chosen production schedule</a>. Its window stops at 276B tokens, so it cannot establish stability for the rest of training.</p>
+  <p><strong>Read the tail alongside the trace.</strong> The authors describe both p99.9 ratios as
+    4.2×; the displayed numbers give 4.20× for A/B and 4.52× for A/C. Only A crossed the
+    clipping threshold. The gated runs had 4.3–4.7× lower rolling standard deviation of
+    pre-clip norm (1,000-step windows). Both reduced residual maxima relative to A, but Fig. 13c
+    shows C above B for much of the run: lower gradient norm does not mean lower peak activation.
+    The authors suspect that merging the last read with head normalization explains much of
+    C's further gradient reduction. They do not isolate that change.</p>
+  <p>The <a href="../foundations/optimizers.html#stress-test">stress tests</a> deliberately
+    amplify failures. Figure 13 instead uses the <a href="../transformer/scaling-laws.html#hyperparams">production
+    schedule</a> including learning-rate warmup. The authors report no full-run loss spikes
+    without explicit QK or SwiGLU activation clipping; the plotted window establishes only
+    the first 276B tokens. Activation clipping is distinct from monitoring gradient clipping.</p>
 
   <h3 id="qsa">The checkpoint changes the verdict on sparse attention</h3>
-  <p>In the 35B-A3B experiment in Fig. 5b, switching on <a href="../transformer/sparse-attention.html#csa">Qwen Sparse Attention (QSA)</a> immediately after dense initialization hurt retrieval. After the backbone and indexer trained together, RULER recovered to the full-attention level even with few indexer heads.</p>
+  <p>The <a href="../transformer/hybrid-attention.html#open">25B-A3B mixer comparison</a>
+    keeps hybrid global layers dense. Replacing those global layers in both the backbone and the
+    draft modules is a different experiment. At 256K context, the training target and the set
+    of trainable weights change together (§2.1.2, Eqs. 17–20). See the
+    <a href="../transformer/sparse-attention.html#qsa">two masks and a worked teacher row</a>.</p>
+  <div class="table-wrap">
+    <table>
+      <caption>Continued pretraining · one batch per step, each sequence 256K tokens</caption>
+      <thead><tr><th scope="col">Stage</th><th scope="col">Updates and supervision</th><th scope="col">Steps × sequences</th><th scope="col">Learning rate</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Dense distillation</th><td>Indexer only; all complete causal blocks</td><td>1,000 × 8 (≈2B tokens)</td><td>0.001</td></tr>
+        <tr><th scope="row">Sparse adaptation</th><td>Backbone and indexer; auxiliary loss only on selected blocks</td><td>8,000 × 96 (≈200B tokens)</td><td>0.000025</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Fig. 4 smooths language-model loss over 200 steps. The authors describe an overall gap
+    on the order of 0.0001, not a bound on the per-step differences in the inset.
+    In the separate 35B-A3B sweep, Fig. 5b actually plots <em>both</em> stages despite the
+    paragraph referring to stage 2. With 1, 2, 4 or 16 indexer query heads, switching to
+    sparse attention immediately after distillation leaves RULER around 77–78. After joint
+    training, four heads reach the dense reference (about 86) and sixteen add little.
+    These are approximate readings of the curves, not tabulated values.</p>
   <p>That reverses the interpretation of an early failure. Testing only the first checkpoint would mix up two explanations: the indexer may be too small, or the backbone may not yet use the selected positions effectively. To compare head counts, compare <em>adapted</em> checkpoints at the same training stage. The recovery shows that adaptation matters; it does not identify whether the backbone or the indexer changed more.</p>
+
+  <p><strong>Why four-token blocks?</strong> In Fig. 5a, blocks of 2 and 4 reach the dense
+    reference; 8 and 16 lose retrieval quality. At block size 4 the estimated relative indexer
+    latency is 0.25. Training-aware <a href="glm-5.html#indexshare">IndexShare</a> stays below
+    the reference at 0.5 even when sharing only across two global layers. Three intervening
+    GDN layers may reduce selection overlap. The plotted “Keep” counts are retained indexers,
+    not selected tokens; the latency ratios are estimates, not the kernel timings below.</p>
 
   <h4 id="retrieval">Averages hide a reversal with context length</h4>
   <p>On eight-needle MRCR, subtract full attention from QSA at each length instead of comparing the overall retrieval average. The sign changes between the two middle measurements.</p>
@@ -1881,15 +1950,53 @@ Backward:
       <tbody><tr><td>−1.16</td><td>−1.20</td><td>+9.87</td><td>+5.73</td></tr></tbody>
     </table>
   </div>
-  <p>The advantage shrinks again at 1M. These four measurements cannot locate an exact crossover or justify “the longer the better.” RULER uses length <em>ranges</em> in the same table, so its 512K–1M score is not a second measurement at 1M.</p>
+  <p>At 512K that gain takes MRCR from 30.66 to 40.53; at 1M it moves from 20.71 to 26.44.
+    Better than dense does not mean reliable recall. RULER groups lengths from 4K to 1000K
+    into four ranges: its 90.08 → 93.00 for 512K–1M is not another score at 1M.
+    Averaging each benchmark's four columns and giving the two means equal weight yields
+    78.76 → 80.93. That single number hides both the shorter-context losses and how far
+    absolute MRCR performance falls. The samples cannot locate an exact crossover.</p>
 
   <h3 id="serving">Did reusing draft indices make decoding faster?</h3>
   <p>Table 4 answers a narrower question: did the draft tokens still get accepted? Unlike <a href="glm-5.html#indexshare">sharing indices between layers</a>, Flash-Next reuses a selection across successive <a href="../transformer/multi-token-prediction.html#draft">multi-token prediction steps</a>. Four-step drafting produced almost the same mean accepted length with full attention (4.06) and QSA plus reuse (4.07). Across the five tasks the largest change was +0.03 on MT-Bench.</p>
-  <p>Figure 6 times an attention module under a different protocol. Its decode run uses batch size four and three additional draft steps. Its prefill run uses one request and 16K-token chunks. Neither comparison holds QSA fixed and switches only reuse on and off.</p>
+  <p>Figure 6 measures latency in milliseconds over 64K–1M context. The arrows at 1M compare
+    two different baselines. The prefill measurement is the <em>last</em> chunk, not time to
+    process the entire prompt. Decode uses <code>next_n=4</code>, including three additional
+    prediction steps; this label does not define how Table 4 counts accepted length.</p>
+  <div class="table-wrap">
+    <table>
+      <caption>Reported kernel speedup at 1M · baseline latency divided by new latency</caption>
+      <thead><tr><th scope="col">Timed work</th><th scope="col">Baseline → variant</th><th scope="col">Last 16K prefill chunk, batch 1</th><th scope="col">Decode, batch 4</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Indexer alone</th><td>Unpooled → four-token blocks</td><td>3.8×</td><td>4.4×</td></tr>
+        <tr><th scope="row">Attention including selection</th><td>FlashInfer paged GQA → QSA</td><td>7.6×</td><td>4.9×</td></tr>
+      </tbody>
+    </table>
+  </div>
   <p class="note"><strong>The missing experiment:</strong> run the same QSA drafter twice, recomputing the index each step in one run and reusing it in the other. Hold prompts, batch size, draft depth, verifier and hardware fixed. Report accepted length <em>and</em> verified tokens per second. A cheaper draft is useful only if the saved work survives verification.</p>
 
   <h3 id="evaluation">The same eight tasks, three different questions</h3>
-  <p>Eight task names appear in both Tables 2 and 11. Switch the comparison below. Each bar is a subtraction <em>within one table</em>; even the Flash-Next scores differ between tables. Use Table 2 to judge the sparse conversion and Table 11 to compare finished base models.</p>
+  <p>Table 2's eight-task mean rises from 75.9 to 76.8 with QSA. Table 11 compares base
+    checkpoints: Flash-Next leads Qwen3.8-27B on all 14 tasks and Qwen3.7-Plus on eight.
+    Against Plus, the largest deficit is 2.59 points on MultiPL-E. The compute estimate uses
+    about one third the training tokens and 6B versus 17B active parameters, not a ninefold
+    reduction in measured training time. Switch the baseline below: each bar subtracts scores
+    <em>within</em> one table. The eight common tasks are not the eight wins.</p>
+  <details class="ledger">
+    <summary>What the 14-task comparison measured (§4)</summary>
+    <ul>
+      <li>Five-shot: MMLU, MMLU-Redux, MMMLU and INCLUDE. With chain-of-thought prompting:
+        MMLU-Pro, SuperGPQA and GPQA (five examples), BBH (three), GSM8K and MATH (four),
+        MGSM (eight).</li>
+      <li>Zero-shot EvalPlus averages HumanEval, MBPP and their two “+” variants. Zero-shot
+        MultiPL-E spans Python, C++, Java, PHP, TypeScript, C#, Bash and JavaScript.
+        SWEBench-Pretrain is a pretraining variant, not an agent harness score; the report
+        does not specify its shot count.</li>
+      <li>Of the six tasks outside the chart, Flash-Next leads Plus on MGSM and
+        SWEBench-Pretrain, and trails on MMLU, MMLU-Redux, GPQA and INCLUDE. The introduction
+        mentions post-trained evaluation, but §4 reports base models only.</li>
+    </ul>
+  </details>
   <figure class="figure">
     <div class="plot-controls">
       <label for="comparison">Comparison
@@ -1929,8 +2036,13 @@ Backward:
   <p>MMMLU gives the opposite warning: winning against another base model can hide a regression in one component experiment. Neither comparison measures the performance of a post-trained assistant.</p>
 
   <h3 id="sources">Flash-Next sources</h3>
+  <p><strong>Recipe detail:</strong> §1 groups the embeddings under AdamW. For implementation,
+    follow <a href="../foundations/optimizers.html#muon-which">§3.1's tensor assignments</a>:
+    Adam with weight decay disabled for the n-gram tables, AdamW for input embeddings, and
+    Muon for the n-gram key/value projections. Apply those decisions to
+    <a href="../foundations/optimizers.html#muon-split">logical operators</a>, not fused buffers.</p>
   <ul>
-    <li>Qwen Team, <a href="https://github.com/QwenLM/Qwen4/blob/main/tech_report.pdf">On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability</a> (August 26, 2026). Figures 5, 6 and 13; Tables 2–4 and 11. Differences and shares above are calculated from the authors' rounded values.</li>
+    <li>Qwen Team, <a href="https://github.com/QwenLM/Qwen4/blob/a2d8b7b6ebc9500b13725877f2cefacae5e72e25/tech_report.pdf">On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability</a> (August 26, 2026). Figure and table numbers in §16 refer to this report. Differences and shares are calculated from the authors' rounded measurements, not independent runs.</li>
     <li><a href="https://github.com/QwenLM/Qwen4#qwen38-flash-next">Qwen release overview</a> — naming and design relationship. The report's measurements are for Flash-Next and its experimental variants, not Qwen4.</li>
   </ul>
 

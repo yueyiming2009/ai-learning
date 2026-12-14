@@ -38,7 +38,7 @@ model-centered case studies, serving, and cross-cutting evaluation. Within Syste
 | 03 | **Transformer & Pretraining** — `docs/transformer/` / `#transformer` / `domain-transformer` / violet | Core Architecture · Sequence Mixing & Memory · Training | reusable transformer components, sequence mixers and memory, pre-training objectives, scaling laws, and the generic model-training lifecycle; named-model case studies live in Models |
 | 04 | **Systems & Scaling** — `docs/systems/` / `#systems` / `domain-systems` / orange | Performance · Kernel Programming · Communication & Parallelism · Distributed Training | the substrate that trains it across many devices: kernels, MFU, collectives, parallelism, distributed plumbing. Kernel Programming has a read-in-order intro (CUDA → cuBLAS → Triton → CUTLASS → CuTe DSL → cuTile, then the Blackwell kernel model and FLA as deep dives) — keep its card order matched to it |
 | 05 | **Reinforcement Learning** — `docs/rl/` / `#rl` / `domain-rl` / teal | RL Theory · Alignment & RLHF · Agentic RL · RL Environments · RL Frameworks · Training Walkthroughs · RL Efficiency | reusable RL theory, methods, environments, frameworks, and execution/experiment walkthroughs; model-specific training narratives such as DeepSeek-R1 belong in Models |
-| 06 | **Models & Families** — `docs/models/` / `#models` / `domain-models` / fuchsia | DeepSeek · Microsoft MAI · Mistral · Meta Muse · Qwen · Kimi · GLM · MiniMax · Nemotron · Gemma · OpenAI GPT · TypeSafe Jev · TML Inkling · Reflection Beam | one canonical page per model or closely related release series, integrating architecture, data/training recipe, systems, results, and evidence limits; families label lineage and variant relationships |
+| 06 | **Models & Families** — `docs/models/` / `#models` / `domain-models` / fuchsia | DeepSeek · Microsoft MAI · Mistral · Meta Muse · Qwen · Kimi · GLM · MiniMax · Nemotron · Gemma · OpenAI GPT · TypeSafe Jev · TML Inkling · Reflection Beam | one canonical page per family by default, integrating architecture, data/training recipe, systems, results, and evidence limits; label lineage and variant relationships |
 | 07 | **Inference** — `docs/inference/` / `#inference` / `domain-inference` / blue | Inference Foundations · Inference Techniques · Inference Workloads | serving a trained model fast: the prefill/decode compute model, its optimizations, and serving workloads |
 | 08 | **Evaluation** — `docs/evaluation/` / `#evaluation` / `domain-evaluation` / rose | Foundations & Measurement · Models & Agents · Training & Practice | reusable evaluation design, graders and measurement, model/agent protocols, statistical comparisons, and evaluation-driven decisions across training and deployment |
 
@@ -58,17 +58,23 @@ or Systems. Link those pages to Evaluation rather than duplicating their content
 
 ### Model-centered pages and lineage
 
-- Use one family heading `#models-<family>` with its description and card grid. Keep each page
-  indexed once, even if it connects several stages or families through distillation.
+- Default to **one family page and one card** under `#models-<family>` for every model family.
+  Before creating a file, check the index and existing guides for aliases and earlier releases.
+  Add versions, sizes and variants as anchored sections, update the reading map and existing card,
+  and link shared mechanisms instead of duplicating them. For a new family use a family-level
+  filename and title. For an already split family extend the closest guide; do not silently
+  reorganize existing pages or treat past splits as precedent.
+- A separate page requires a substantial, distinct learning objective that cannot fit cleanly
+  as a section. Explain the evidence, why a section would disrupt the guide and the proposed
+  links, then get explicit approval before splitting. A new release or report alone is not enough.
 - Model pages begin with a compact family/lineage and coverage map linking their architecture,
   training, systems, and evidence sections. Keep detailed existing sections and visuals; do not
   fabricate missing training stages to fill a template.
 - Distinguish direct checkpoint initialization, teacher-data transfer, architectural reuse,
   release succession, and size variants. Link sibling model pages and cite underlying sources.
   A family name or later release date is not proof of a weight-inheritance edge.
-- Order related cards by their disclosed lineage/release progression when that helps the story.
-  Family groups may exceed the usual six-subsection guideline; keep each group small instead
-  of creating family mega-pages or duplicating cards.
+- Order release sections by disclosed lineage or release progression. Index each canonical page
+  only once, even when a model connects families through distillation.
 - Preserve migrated URLs as small `noindex` redirects with a canonical URL, a visible fallback
   link, and JavaScript that carries `location.search` and `location.hash` to the new page.
   Retain old section IDs in the destination and check them through the redirect. Redirect stubs

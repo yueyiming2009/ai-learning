@@ -583,6 +583,15 @@
 
   <h2 id="code">3. The Code</h2>
   <p>
+    <strong>Check the order with one key.</strong> The <a href="../models/qwen.html#flash-path">Flash-Next
+    mixer</a> (§2.1.1, Eqs. 1–5) stores keys along the rows of a \(d_k \times d_v\) state, the
+    transpose of the original paper's convention. Suppose a unit key retrieves 6 in one value channel,
+    the new target is 5, decay is 0.5 and write strength is 0.25. After decay the prediction is 3;
+    the correction is \(0.25(5-3)=0.5\). Reading the updated state with that same unit query gives
+    3.5, before any output normalization. Computing the error against the stale 6 would give 2.75.
+    This example uses the report's query convention; the reference code below also scales the query.
+  </p>
+  <p>
     The reference decode path from Hugging Face <code>transformers</code>
     (<code>torch_recurrent_gated_delta_rule</code> in <code>modeling_qwen3_next.py</code>), trimmed to its
     loop — each line maps onto the math above:
@@ -649,7 +658,10 @@ for i in range(sequence_length):
     <em>sigmoid</em> gate, \(o_t = W_o\bigl[\sigma(W_z x_t) \odot \mathrm{RMSNorm}(y_t)\bigr]\), and
     reports consistent gains over SiLU across its experiments — the same swap Kimi K3 made on its KDA
     and MLA layers, and the same preference for bounded gates its residual ablation found. It also
-    uses zero-centered RMSNorm for every norm in the layer, inherited from Qwen3-Next.
+    uses zero-centered RMSNorm throughout the model. In Fig. 2 and Eqs. 6–11, only the projected
+    q, k and v streams pass through the short depthwise causal convolution and SiLU. Normalize
+    q and k to unit length, not v. The decay, write strength and output gate come directly from
+    the sublayer input. Replacing the output gate does not change the two recurrence controls.
   </div>
 
   <ul>
