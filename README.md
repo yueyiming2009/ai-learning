@@ -202,7 +202,7 @@ in their own domains.
 | Microsoft MAI | [Thinking-1](docs/models/mai-thinking-1.html) covers Base-1 through specialist consolidation; [Base-2](docs/models/mai-base-2.html) is a later pre-training/co-design case, not Thinking-1's base. |
 | Mistral | [Mistral Large 4 / Le Chonk](docs/models/mistral-large-4.html) connects a source-pinned block diagram, indexed MLA and KV/index reuse, full-width experts, analytical cache budgets, and the preview → additional RL → release story. |
 | Meta Muse | [Muse Spark Open](docs/models/muse-spark-open.html) combines media-bank fusion, local/global gated GQA, residual gates, compressed experts, memory budgets, and a pinned public SFT customization path; it keeps original-training unknowns separate. |
-| Qwen | [Qwen3.5](docs/models/qwen-3-5.html) combines its design-testbed progression, dense/MoE variants, and SFT engineering walkthrough. |
+| Qwen | [Qwen3.5](docs/models/qwen-3-5.html) covers the hybrid family, dense/MoE variants, and SFT sharding; [Qwen3.8-Flash-Next](docs/models/qwen-3-8-next.html) connects sparse retrieval, gated residuals and host n-gram memory to training stability and long-context evaluation. |
 | Kimi | [K3](docs/models/kimi-k3.html) connects its hybrid architecture to multimodal pre-training, nine domain/effort teachers, token-reward MOPD, and persistent long-horizon RL state. |
 | GLM | [GLM-5 / 5.2](docs/models/glm-5.html) shares a release-series page with architectural changes and training/serving notes. |
 | MiniMax | [M2.5](docs/models/minimax-m2-5.html) connects the full-attention decision to its agentic-training emphasis. |
