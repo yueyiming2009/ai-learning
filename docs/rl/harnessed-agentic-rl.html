@@ -1357,6 +1357,39 @@ tail    = prompt_ids[n][len(prev):]               # if extends: the new tool/tem
     </p>
   </div>
 
+  <h3 id="aflow">AFlow: the gateway sees calls, not one long completion</h3>
+  <p><a href="../models/minimax-m4.html#forge">M4's AFlow</a> (§6.4.4) separates a
+    declarative task (query, harness, sandbox image, reward and budgets) from an Agent
+    wrapper and stateful Services such as environments and graders. Distributed workers
+    bind calls, events and rewards to the session. Multiple agents can share services
+    before reward aggregation. Native, Harbor and Uni-Agent tasks enter this same runtime.</p>
+  <p>An external harness must direct its inference requests through the compatible
+    gateway. Forge sets sampling controls, budgets and trajectory identifiers there,
+    records tokens and behavior log-probabilities, and classifies dialogue, compaction
+    and auxiliary calls for selective gradient masking. It also decides termination
+    versus truncation. An unmodified harness does not imply training on every response.
+    The report does not specify a universal mask by call type.</p>
+
+  <h3 id="tree-msa">Tree-MSA: share computation without sharing sibling context</h3>
+  <p>Suppose calls have block paths A–B–C, A–B–D and A–E after a history rewrite.
+    Independent training reads eight blocks. A packed tree has five unique blocks,
+    but a flat causal triangle would let D read C. Enforce the ancestor path during
+    <em>both</em> index scanning/top-k and attention. Masking only the final softmax is
+    too late: a sibling could already have displaced a legal block from the top-k.</p>
+  <p>Tree-MSA (§6.4.2, Fig. 25) merges on KV-block boundaries within one trajectory,
+    then maps outputs back to each call before applying per-call losses. Reuse only
+    matching prefixes, preserving positions, targets, masks, weights and normalization.
+    Contributions from shared uses must sum in backward. Computing a prefix once
+    does not mean counting its losses just once. Compare per-call logits, total
+    loss and shared-prefix gradients against independent execution.</p>
+  <p>With a four-block row limit, pack A–B–C–D as a <em>tree</em> in one row and
+    A–E in another: six stored blocks. Packing A–E and A–B–C first fills a row,
+    forcing A–B–D into the next: seven blocks. Main-path-first packing avoids copying
+    B. Each row retains all needed ancestors, so no micro-batch borrows state from
+    another. Balance context-parallel ranks by visible scan length, not physical offset,
+    and coalesce remote history transfers per node. The example assumes unit blocks
+    and each individual call fits a row.</p>
+
   <!-- ── §6 ─────────────────────────────────────── -->
   <h2 id="advantage">6. Advantage Granularity</h2>
 

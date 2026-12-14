@@ -494,9 +494,26 @@
 <p>With enough independent micro-batches and full overlap, the steady-state interval is at
   least the longest of attention, expert compute and communication times. That is not a single
   request's latency. In <a href="../models/minimax-m4.html#systems">M4</a> (§3.3.3, Fig. 12),
-  returning outputs limited useful aggregation before the experts reached compute saturation.
-  Widening the expert group from 16 to 32 did not lift that token limit. Measure the combine
-  path before assuming that expert-parallel traffic is negligible.</p>
+  the <strong>normalized analytical model</strong> predicts a combine bottleneck before
+  compute saturation. The curves are not measurements and omit absolute times and loads.</p>
+<p>To see the crossover, let \(h=7168\), \(f=5120\) be model and expert widths,
+  \(\beta_4\) bytes per FP4 element including scales, and \(n\) tokens per expert.
+  Three weight matrices cost \(W=3\beta_4hf\) bytes. With gate/up, SwiGLU and packing
+  fused, activation traffic per token is \(c=\beta_4 h+2\beta_4 f+2h\) bytes
+  (input, intermediate write/read, BF16 output). Equation 19 gives
+  \(I(n)=6hfn/(W+cn)\). At \(n=W/c\) the intensity reaches half its asymptote.
+  Well below this, the same weight read serves more tokens cheaply.</p>
+<p>With \(R_A\) attention ranks each supplying \(b\) requests and \(s\) token positions
+  per request, balanced top-4 routing to 384 experts across \(g\) equal FFN groups
+  gives \(n=4sbR_A/(384g)\) (Eq. 20). Double the contributing attention ranks at
+  fixed group count and the average doubles without growing any attention batch.
+  Skew changes the busiest expert, which the average hides.</p>
+<p>M4 batches shared-expert work locally across micro-batches while routed work is
+  in flight, uses small-batch attention kernels and halves 16-bit combine traffic
+  with INT8. EP8 leaves more local weights to read. EP32 lowers the modeled stage time
+  but not the combine-limited tokens per expert; keeping up would require smaller,
+  less efficient attention batches. Hence EP16 in this configuration. Size the pools
+  first, then tune micro-batches while measuring interference from concurrent transfers.</p>
 
 <h3>When EP + DP beats TP at decode</h3>
 <p>

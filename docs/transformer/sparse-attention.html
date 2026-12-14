@@ -667,6 +667,58 @@
     not fewer selections. The first two layers use their own inputs. This is a trained
     dependency, not an exact rescheduling of an indexer that needs layer n's input.</p>
 
+  <h4>What does one index score mean?</h4>
+  <p>In MSA2 (§2.1, Eqs. 3–6), the indexer has 16 query heads and one key head of
+    width 128. Apply partial RoPE first. In each four-key window within a document,
+    a learned per-layer pooling query scores the keys by scaled dot product. Softmax
+    <em>within that window</em> produces the weights for one representative key.
+    This is not QSA's arithmetic mean before rotation.</p>
+  <p>For a full 16-token block, take the maximum of 16 heads × 4 representatives = 64
+    scaled dot products. Thus a strong match in a single window can nominate the block.
+    The ranking step uses matrix products and maxima, not a softmax over all candidates.
+    Include the first and local blocks in the selection, and still enforce the causal
+    mask inside the selected blocks. The main branch computes a separate exact softmax
+    per query head <em>on that subset</em>. Index inputs are detached from the backbone;
+    a KL loss aligns each index head with the mean of its group of eight main heads
+    on selected tokens. The group supplies a training target, not eight separate block lists.</p>
+  <p>At \(2^{20}\) positions, pooling leaves 262,144 representatives but still 65,536
+    candidate blocks. IDs 0 through 65,535 just fit in 16 bits. M4 packs each ID with an
+    order-preserving 16-bit encoding of its FP16 score for 32-bit comparisons. Another
+    block would exceed that ID range. Index compression cuts scan work, not the number
+    of block IDs. Scanning all compressed history is still linear per decode query and
+    quadratic over a full causal prefill.</p>
+
+  <h4 id="msa2-kernel">Why a 16-token selection block need not be a 16-token compute tile</h4>
+  <p>Hold the selected budget fixed at \(T=2{,}048\). MSA used 16 blocks of 128;
+    MSA2 uses 128 of 16. The finer choice can gather scattered evidence, but creates
+    eight times as many blocks to select. Grouping 128 query heads over one shared
+    KV head fills matrix rows and lets a gather combine several blocks into one larger tile.
+    The shared vector is a 256-wide key; its 192 non-rotary channels also serve as the value.
+    Rotating then undoing a rotation would not recover a small channel lost to rounding
+    next to a large one, even for a token attending to itself.</p>
+  <p>Count a multiply-add as two FLOPs. One score requires \(2(256+192)=896\)
+    matrix FLOPs per softmax exponential. For a shared 256-byte FP8 vector reused
+    across 128 heads this gives \(128\times896/256=448\) FLOPs per KV byte
+    <strong>if selected reads dominate</strong> (§3.1, Eqs. 11–13). Query/output traffic,
+    indexing and imperfect reuse reduce the effective intensity. Wider heads amortize
+    exponentials but leave less on-chip room for backward accumulators.</p>
+  <ul>
+    <li><strong>KV outer loop:</strong> keep key/value gradients local, reread queries
+      and output gradients per selected block, and atomically accumulate query gradients.</li>
+    <li><strong>Query outer loop:</strong> keep query gradients local, gather selected
+      blocks and atomically accumulate KV gradients. In the separate-K/V comparison
+      (Eqs. 14–16), the first traversal reads \(128/16=8\) times as many inner-loop
+      operand bytes as the second. This ratio is not a runtime speedup.</li>
+    <li><strong>Shared backward buffer:</strong> combine the two contributions on chip
+      before writing the shared gradient. The logical FP32 atomic traffic falls to
+      \(256/(256+192)=4/7\) of the separate-buffer cost (Eq. 17). Contention can remain.</li>
+  </ul>
+  <p>Figure 6 reports MSA2/MSA useful kernel TFLOP/s ratios of 3.98× and 1.54×
+    (BF16 forward and backward), 4.48× and 8.00× (FP8 prefill and decode). The timings
+    exclude indexing and top-k, use native head configurations and count probability
+    recomputation in backward. Compare these with the much smaller
+    <a href="../models/minimax-m4.html#supernodes">end-to-end serving changes</a>.</p>
+
   <h2 id="tradeoffs">7. Selection vs. State — the Two Long-Context Bets</h2>
 
   <div class="compare">

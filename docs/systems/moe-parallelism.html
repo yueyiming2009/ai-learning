@@ -595,6 +595,36 @@
     is separate: it decides how to execute or drop assignments after routing.
   </p>
 
+  <h3 id="hot-replicas">Move the work after routing: when is a replica actually needed?</h3>
+  <p><a href="../models/minimax-m4.html#pipeline">M4</a> describes two distinct schedules.
+    In pretraining, UltraEP observes the exact post-gate load for this layer and micro-batch
+    (§3.2.1). A hot expert can be copied to a peer and its tokens split. Dispatch needs
+    the destination, <em>not the copied weights</em>. Start the copy during the paired
+    attention forward, let dispatch proceed and wait just before the expert GEMM.
+    Removing the implicit dispatch barrier requires per-peer release/acquire completion.</p>
+  <p>Backward reverses ownership: the temporary copy's gradient belongs in the master
+    expert's buffer. Wait for the actual weight gradient, even when it was delayed,
+    then pipeline chunked DMA transfers with local reduction while attention backward
+    uses the compute units. A slow global buffer-clear barrier would put the tail back
+    on the critical path. Do not confuse the replica with a new optimizer state.</p>
+  <p>For RL, Forge already has per-token assignments for the trajectories about to be
+    trained. They estimate demand under bounded policy lag; they do not force the
+    trainer to repeat the same routing decisions (§6.4.2, Fig. 26).</p>
+  <ol>
+    <li><strong>Before the step:</strong> aggregate counts across the mini-batch. Swap hot
+      and cold experts across nodes, including their optimizer state. Keep that placement
+      fixed through the step.</li>
+    <li><strong>Within one layer:</strong> copy hot weights to a temporary buffer on a
+      same-node peer, split the token batch, reduce gradients back and recycle the buffer.</li>
+    <li><strong>At the next rollout sync:</strong> use prior routing statistics to assign
+      resident weights and redundant slots. No optimizer state is needed for inference.
+      Keep this layout static for the rollout step.</li>
+  </ol>
+  <p>Against no expert load balancing, MiniMax reports roughly 15% better training
+    efficiency, 18% higher rollout decode throughput and 6% higher rollout prefill
+    throughput in small-EP regimes. These are different phase metrics, not additive
+    gains. If the policy or task mixture changes, check prediction error per rank.</p>
+
   <h3 id="dropless">Dropless execution with bounded memory</h3>
   <p>
     Capacity need not mean dropping tokens or allocating for the worst possible imbalance.

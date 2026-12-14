@@ -186,6 +186,34 @@ release_buffers_after_all_users_and_async_operations_finish(task)</code></pre>
   <p>For the reported Kimi K3 setup, <strong>16 physical chips expose 32 TensorCore device ranks</strong>; the repository's 32-device launch is not a 32-chip result. The topology and attention/expert partitioning are tuned together. The current <a href="https://github.com/Inferact/tpu-megakernels/tree/a120ca43175604d092c95fb4125be5df4cb07771">October 15 source snapshot</a> also includes Qwen3.8 and Muse-Spark-Open paths; their supported modes should not be inferred from the original Kimi benchmark.</p>
   <p>The 709-token/s result includes DSpark speculation at a declared acceptance length. The reported roughly 1.4–2× non-speculative decode advantage also compares different accelerators and software stacks. Neither number isolates the causal contribution of megakernel fusion. A CPU interpreter can check equations, but cannot validate TPU DMA ordering, VMEM capacity, lowering, or hardware speed.</p>
 
+  <h3 id="fast-megaengine">Fast MegaEngine: two kernels per layer, one rank one layer ahead</h3>
+  <p>In <a href="../models/minimax-m4.html#supernodes">MiniMax-M4</a> (§3.3.5, Fig. 13),
+    the batch-one example uses eight-way tensor parallelism. A 68-layer step chains
+    136 persistent kernels per GPU (137 on the indexer rank) in two captured graphs
+    with no intervening host work. Fusion here does not mean one giant launch.</p>
+  <ol>
+    <li><strong>Inside a layer:</strong> one workgroup per compute unit takes a fixed
+      role per phase in the attention or MoE kernel. Producers stream weights and KV
+      through a ring of barriers while consumers issue matrix operations.</li>
+    <li><strong>Across GPUs:</strong> projection and MoE reductions become reduce-scatter
+      then all-gather. A sender writes 16-byte records with epoch tags to peer-mapped
+      buffers. Receivers poll only required records and read tag and payload atomically
+      together. The tag distinguishes buffer reuse; observing it separately from a
+      stale payload would violate the handoff.</li>
+    <li><strong>Across kernels:</strong> consumers delay the predecessor-grid wait until
+      just before triggering the successor. Early workgroups free resources as the
+      preceding grid drains. Normalization can consume ready owners' records instead
+      of waiting on an all-rank library barrier.</li>
+  </ol>
+  <p><strong>Two-layer dependency, one-layer schedule.</strong> Rank 0 stores all index
+    projections and compressed index history. During layer n it reads the post-attention
+    residual of n − 1 from a three-slot ring, projects and appends index keys, and uses
+    otherwise idle MoE workgroups to select the top 128 blocks for n + 1. The remaining
+    ranks share 128 main query heads. Once the previous MoE drains, producers use
+    the published IDs to fetch up to 2,048 tokens while consumers normalize and project.
+    Layers 0 and 1 cannot use this shortcut. This schedule spends one GPU to remove
+    a serial dependency; it is not the same as maximizing throughput at large batch.</p>
+
   <h3 id="mpk">MPK: compiler-generated graphs with hybrid dispatch</h3>
   <p>The <a href="https://arxiv.org/html/2512.22219v2">June 2026 revision</a> lowers operators to SM-level tasks and events, fuses redundant events, and normalizes/linearizes the task graph for cheap dispatch. Predictable tasks can be queued ahead of time; variable-duration work uses just-in-time dispatch. Workers prefer ready JIT tasks over blocked AOT work, balancing dispatch cost against load imbalance.</p>
   <p>Unlike the June 2025 announcement's roadmap, the revised paper describes MoE support, continuous batching, paged attention, and batch-specialized graphs selected at runtime. Its evaluation still uses controlled offline traffic. Capability descriptions and benchmark coverage are different kinds of evidence.</p>

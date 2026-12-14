@@ -77,6 +77,18 @@
   </ul>
   <p>In the SSD-backed MFlashKV configuration of <a href="../models/minimax-m4.html#systems">MiniMax-M4</a>, local or remote SSDs retain full histories. HBM holds active sessions' compressed indices, pinned sink and local blocks, and a cache of historical blocks. This is storage for <em>active decode</em>, not merely a saved prompt restored between requests.</p>
 
+  <h3 id="bytes">A million retained positions, 128 selected pages</h3>
+  <p>For M4's 8-bit main cache, a shared key/value vector is 256 bytes, not two
+    256-byte arrays. A block is 16 × 256 = 4,096 bytes, exactly one aligned 4 KiB
+    read (§3.1). At 1,048,576 positions this gives 256 MiB per layer or 17 GiB
+    across 68 layers for one session. This is logical history, not required HBM residency.</p>
+  <p>One query selecting 128 distinct full blocks names 512 KiB per layer, just
+    1/512 of that layer's history. That is not an SSD bandwidth prediction: if 120
+    are already resident, eight misses require 32 KiB. A batch can select disjoint
+    sets. Meanwhile one 128-component index key per four tokens at four bits per
+    component still needs 16 MiB per layer if stored packed, before scales and metadata.
+    The index grows with context even when the selected payload stops growing.</p>
+
   <h2 id="trace">2. Follow one block from selection to last use</h2>
   <p>Take two query positions in the same request and layer. For illustration, their historical selections are {A, B, C} and {B, C, D}. A and C are resident. Six references become four distinct blocks and just two reads: B and D.</p>
   <ol>
@@ -86,7 +98,11 @@
     <li><strong>Check completion.</strong> A separate kernel verifies completion and makes the data visible. Even if B arrives early, a late D delays attention. The runtime does not substitute a convenient resident block.</li>
     <li><strong>Protect the slots.</strong> Both query positions use B. Its slot must remain protected through the last consumer, not merely until the read completes or the first query finishes.</li>
   </ol>
-  <p class="note"><strong>Correctness boundary:</strong> with the same stored representations, tiering changes when the selected data arrive, not which positions participate. This says nothing about equality between sparse and dense attention.</p>
+  <p>The two-layer offset exposes two MoE blocks and one attention block, not two
+    full layers of free I/O. Index computation and planning consume part of that time.
+    The GPU batches local or remote reads without per-read CPU processing at either
+    endpoint. The absence of a resident polling kernel does not eliminate the final wait.</p>
+  <p class="note"><strong>Correctness boundary:</strong> with the same stored representations, tiering changes when the selected data arrive, not which positions participate. This says nothing about equality between sparse and dense attention. Nor is a hit valid after a policy update: <a href="../rl/async-rl.html#forge">Forge rebuilds KV under new weights</a> even when it can retain the emitted token IDs.</p>
 
   <h2 id="deadline">3. How much of a miss becomes a stall?</h2>
   <p>Start the clock when the selection is known. Let <strong>R</strong> be the time until all required reads are ready, including planning, queuing and visibility. Let <strong>W</strong> be the independent work available before attention would use them. In a model with no resource contention, the extra wait is <strong>max(0, R − W)</strong>. Use the last required completion, not the average read latency.</p>

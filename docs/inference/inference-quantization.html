@@ -337,6 +337,31 @@
   For the hardware that runs FP4 — the 2nd-gen Transformer Engine, the dual-die GPU, and the 72-GPU NVLink domain — see <a href="../hardware/gpu-generations.html#blackwell">GPU Hardware §10 (Blackwell)</a>.
 </p>
 
+<h3 id="m4-qat">A precision map, not a single “FP4 model”</h3>
+<p><a href="../models/minimax-m4.html#training">MiniMax-M4</a> (§2.4.2) introduces
+  quantization-aware training at the 1M stage and keeps the forward scheme aligned
+  through SFT, RL rollout and serving. Ask which errors the model actually sees:</p>
+<ul>
+  <li><strong>Linear maps:</strong> routed experts use one-dimensional block-scaled FP4
+    without randomized Hadamard transforms. Per-token scaling and packing are fused.
+    Supported attention and shared-expert projections use FP8. Linear backward GEMMs
+    run in BF16 on dequantized forward operands, not pristine master weights.</li>
+  <li><strong>Selection:</strong> index queries and keys are block-quantized to FP4
+    then dequantized for BF16 scores. Even with a high-precision dot product, rounding
+    can reverse two near-tied blocks at the top-k boundary. Training only the main
+    attention branch at low precision would miss that discrete change.</li>
+  <li><strong>Attention:</strong> main Q/K/V use E4M3 FP8 without block scaling.
+    For the value gradient, reconstruct probabilities from recomputed scores and
+    log-sum-exp and replay the forward scaling statistics and FP8 rounding. Otherwise
+    the probability matrix multiplying the output gradient differs from the forward one.</li>
+</ul>
+<p>Forward alignment does not guarantee that a small optimizer step survives publication.
+  If an FP32 master update stays in one FP4 rounding bin, rollout sees no change.
+  M4 reports domain-dependent use of the high-precision SFT master initialization or
+  stochastic rounding at synchronization (§6.2.2). The former preserves the starting
+  offset within a bin; the latter gives a small displacement a chance to change the
+  published value. Neither makes the rollout policy identical to its FP32 master.</p>
+
 <!-- ═══════════════════════════════════════════ KV CACHE QUANTIZATION -->
 <h2 id="kv-quant">6 · KV cache quantization</h2>
 

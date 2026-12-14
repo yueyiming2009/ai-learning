@@ -766,6 +766,36 @@ separate async
     in its deployment. Track completed groups per second and window stalls alongside
     those quantiles: reallocating workers can cost more than it saves on shorter workloads.</p>
 
+  <h4>Predict the next role, not the last queue length</h4>
+  <p>Forge's rollout population is bounded. AFlow tracks each active session and every
+    five seconds reports predictions of remaining tool time, returned tokens, remaining
+    turns and generation length. Use profiled prefill/decode rates and KV capacity
+    to compare future splits. A switch costs 5–10 seconds in the reported setup;
+    queue a brief burst rather than reconfigure for a peak that will be over before
+    the switch completes. Pre-captured execution graphs and reserved virtual addresses
+    permit remapping physical memory to the active role, but weights still move and
+    may need resharding.</p>
+  <ol>
+    <li><strong>After weight publication:</strong> prior policy KV is stale even for
+      identical text. Start the rollout pool in prefill and rebuild active histories
+      under the new weights. This is different from transferring valid KV within
+      a policy version.</li>
+    <li><strong>During generation:</strong> adjust the split only above a net-benefit
+      threshold. Send the largest predicted remaining workloads to the fast tier early.
+      MiniMax reports 51% more completed trajectories per unit time versus a fixed
+      split and 13% more versus reactive switching. These have different denominators.</li>
+    <li><strong>At batch readiness:</strong> ordinary RL leaves a small tail pool;
+      in on-policy distillation, frozen experts have already scored most complete
+      trajectories in parallel. Their lightly loaded machines can finish outstanding
+      student requests, letting all student nodes switch to training.</li>
+  </ol>
+  <p>Optimizing the busiest scorer can delay the whole batch. In Fig. 24, a window
+    of four has three ready groups; group 0 needs expert 2, whose queue contains just
+    that one item. Expert 4 has five queued. Normally switch only for a substantial
+    queue advantage. Here score group 0 first: the fifth ready group lies outside
+    the admission window. See <a href="../models/minimax-m4.html#forge">checkpoint
+    movement, recovery and the lifetime of cached state</a>.</p>
+
   <!-- ── §8 system patterns ───────────────────── -->
   <h2 id="compare">8. Current System Patterns</h2>
 

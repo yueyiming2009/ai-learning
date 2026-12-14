@@ -1005,6 +1005,22 @@ optimizer = torch.optim.AdamW([
     three frontier labs converging on "orthogonalize per operator, not per buffer".
   </p>
 
+  <h3 id="muon-m4">A target RMS is not a guarantee for a finite iteration</h3>
+  <p>For a full-rank \(m\times n\) update with all nonzero singular values equal to
+    one, the squared Frobenius norm is \(\min(m,n)\). Divide by \(mn\) and take the
+    square root: scaling by \(0.2\sqrt{\max(m,n)}\) gives element RMS 0.2. With
+    approximate singular values \(s_i\), the actual RMS after scaling is
+    \(0.2\sqrt{\sum_i s_i^2/\min(m,n)}\). Rank loss or many unmapped small values
+    can therefore depress a layer's update even when the shape factor is right.</p>
+  <p><a href="../models/minimax-m4.html#muon">M4's ten-step experiment</a>
+    (§2.3, Appendix C) found this problem in early and late layers even with ten
+    Polar Express steps in TF32. It changed the coefficient sequence, not just the
+    count. Form the Gram matrix along the smaller dimension by transposing a tall
+    input first. One step with \(G=XX^\top\) computes \(aX+bGX+cG^2X\);
+    each singular direction follows the scalar polynomial
+    \(s\mapsto s(a+s^2(b+cs^2))\). Zero stays zero. A scalar sweep checks the intended
+    mapping, not rounding errors from actual matrix multiplication.</p>
+
   <h3 id="muon-systems">Systems cost</h3>
   <p>
     The NS iteration costs \(\approx 4K\,\max(A,B)\,\min(A,B)^2\) FLOPs for \(K\) steps on an

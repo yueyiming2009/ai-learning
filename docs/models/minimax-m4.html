@@ -23,7 +23,7 @@
     }
     body { margin: 0; font: 16px/1.75 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); }
     a { color: var(--accent); text-underline-offset: 3px; }
-    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 20px; height: 52px; padding: 0 16px; background: var(--bg); border-bottom: 1px solid var(--border); }
     .nav-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 0.9rem; font-weight: 600; white-space: nowrap; text-decoration: none; }
     .nav-links { display: flex; gap: 14px; overflow-x: auto; white-space: nowrap; font-size: 0.84rem; }
@@ -43,6 +43,15 @@
     th, td { text-align: left; vertical-align: top; padding: 10px; border: 1px solid var(--border); }
     th { background: var(--surface); }
     li { margin: 10px 0; }
+    .figure { margin: 20px 0; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+    .figure canvas { display: block; width: 100%; height: 300px; }
+    .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; font-size: 0.9rem; }
+    .legend-item { display: inline-flex; align-items: center; gap: 7px; }
+    .lg { width: 24px; border-top: 3px solid var(--accent); }
+    .lg.dash { border-top: 2px dashed var(--muted); }
+    .figure-caption { margin-top: 12px; font-size: 0.9rem; color: var(--muted); }
+    input { width: 100%; accent-color: var(--accent); }
+    output { color: var(--accent); font-weight: 600; }
     footer { margin-top: 36px; font-size: 0.9rem; color: var(--muted); }
   </style>
 </head>
@@ -54,7 +63,7 @@
   </a>
   <div class="nav-links">
     <a href="#architecture">Architecture</a><a href="#training">Training</a><a href="#systems">Serving</a>
-    <a href="#specialists">Specialists</a><a href="#consolidation">Distillation</a><a href="#evidence">Evidence</a>
+    <a href="#specialists">Specialists</a><a href="#consolidation">Distillation</a><a href="#forge">Forge</a><a href="#evidence">Evidence</a>
   </div>
 </nav>
 <header class="hero">
@@ -65,7 +74,10 @@
 <main class="page-wrap">
   <div class="model-map">
     <p><strong>Family:</strong> <a href="minimax-m2-5.html">M2.5</a> chose full attention. M4 uses learned sparse attention from pretraining. This is a comparison of releases, not a claim of checkpoint inheritance.</p>
-    <p><strong>Route:</strong> <a href="#architecture">What each token reads</a> → <a href="#training">how the context grows</a> → <a href="#systems">where history lives</a> → <a href="#specialists">parallel RL</a> → <a href="#consolidation">one student</a> → <a href="#evidence">what was measured</a>.</p>
+    <p><strong>Route:</strong> <a href="#architecture">What each token reads</a> → <a href="#training">how the context grows</a> → <a href="#systems">where history lives</a> → <a href="#specialists">parallel RL</a> → <a href="#consolidation">one student</a> → <a href="#forge">state reuse</a> → <a href="#evidence">what was measured</a>.</p>
+    <p><strong>Worked examples:</strong> <a href="#vision">video token counts</a> ·
+      <a href="#muon">Newton–Schulz simulator</a> · <a href="#momentum">momentum variance</a> ·
+      <a href="#effort">effort versus cost</a>.</p>
     <p><strong>Source:</strong> MiniMax, <a href="https://github.com/MiniMax-AI/MiniMax-M4/blob/d9eb072eccf724f68ad96c53d0a57cd887d4843c/docs/MiniMax_M4_Technical_Report.pdf">MiniMax-M4: Scaling Model Intelligence Under Compute Constraints</a>. Section and figure numbers refer to this report.</p>
   </div>
 
@@ -83,20 +95,172 @@
   </div>
   <p>One shared 256-component vector per token and layer supplies both key and value. The key uses 64 rotary dimensions; the value uses only the other 192. That avoids undoing a rotation on the value after rounding in reduced precision. <strong>Pooling index keys does not pool the values</strong> used to answer the query. See <a href="../transformer/sparse-attention.html#msa2">selection versus retrieval</a> and <a href="../transformer/moe-routing.html#routing-schemes">token versus expert choice</a>.</p>
 
+  <p>Follow the <a href="../transformer/sparse-attention.html#msa2-kernel">kernel arithmetic</a>
+    to see why changing from 16 large blocks to 128 small ones changes both backward
+    traversal and the cost of top-k. The full main KV history is four times smaller than
+    MSA's at equal precision (§2.1); the <a href="../inference/tiered-kv-cache.html#bytes">index
+    and main cache still scale differently</a>.</p>
+
+  <h3 id="vision">From seven video frames to 400 decoder positions</h3>
+  <p>Consider seven sampled 280 × 280 RGB frames. Resize dimensions must be multiples
+    of 28, approximately preserving aspect ratio within a source-specific pixel budget.
+    Repeat the last frame, giving four pairs. A bias-free projection consumes a
+    2 × 14 × 14 volume per patch: 1,176 input numbers including RGB. Each pair produces
+    a 20 × 20 grid, so the encoder processes 1,600 patches (§2.2, Fig. 4).</p>
+  <p>The 32-layer, roughly 631M-parameter ViT uses pre-LayerNorm, residual attention
+    and GELU feed-forward blocks, without a class token or absolute position table.
+    Attention is bidirectional inside a visual segment of up to four compressed frames.
+    Longer videos split; packed variable-length attention respects segment boundaries.
+    Each 80-wide head rotates 26 channels each for time, row and column, leaving two
+    untouched. Each axis has 13 frequency pairs with base 10,000. Time restarts at zero
+    for each segment, while the decoder keeps their order.</p>
+  <p>Project each output to width 7,168. Serialize neighboring 2 × 2 patches together,
+    concatenate each quartet, and fuse it through another GELU MLP. The result is
+    4 × 10 × 10 = <strong>400 visual positions</strong>, excluding boundary tokens.
+    A still image is paired with itself and yields 100 positions. Relative to one
+    token per patch per original frame, that is 4× compression for an image, 8× for
+    full pairs and 7× here. The decoder interleaves visual placeholders with text
+    using one 1D position sequence; pretraining omits textual timestamps.</p>
+
+  <h3 id="routing">Why visual load does not update the text router</h3>
+  <p>For text, rank sigmoid affinities plus per-expert biases. Renormalize the
+    <em>unbiased</em> selected affinities and multiply by the gate scale. A bounded
+    signed counter increases the correction step under persistent imbalance; a
+    reversal triggers correction and resets the counter. Only text updates these
+    statistics and the auxiliary balance loss (§2.4.1, Eqs. 9–10).</p>
+  <p>For a contiguous visual span of B tokens, each expert independently takes its
+    best min(B, ceil(4B/384)) tokens. With B = 100, each takes two, giving 768
+    assignments, not 400. Rounding matters on small spans. A token normalizes over
+    experts that selected it; unselected pairs contribute zero. This bounds each
+    expert's visual work without competing across unrelated or future text spans.</p>
+
   <h2 id="training">2. Extend the context before specializing the policy</h2>
+  <p><strong>Native multimodal training is not random initialization of every component.</strong>
+    The vision tower first learned contrastive alignment and captioning at increasing
+    resolutions, then replaced absolute positions with 3D RoPE during further VLM
+    training. M4 transfers only that encoder, initializes its projector anew and trains
+    both with the backbone. The ViT learning rate is one tenth of the language model's.
+    The data pipeline filters and deduplicates images, scores image–text relevance
+    and quality, and adds grounding, OCR, video, GUI and visual coding tasks (§4).</p>
   <ol>
     <li><strong>Pretrain at 24K.</strong> Train sparse attention from scratch on multimodal data. The optimizer treats projection heads and feed-forward gate/up matrices as separate units for Muon rather than orthogonalizing one fused storage tensor (§§2.3, 4).</li>
     <li><strong>Extend to 192K.</strong> Introduce agent trajectories alongside long natural documents. The documents supply distant dependencies; replaying pretraining data also helps preserve general capabilities (§5.2).</li>
     <li><strong>Extend to 1M.</strong> Keep the natural-data/trajectory balance but change the length distribution. Shorter examples remain in the mix. A separate trajectory-heavy supervised fine-tuning stage prepares the starting policy for RL.</li>
   </ol>
-  <p>Even with a fixed main-attention budget, long examples strain distributed training. <a href="../systems/sequence-parallelism.html#magisparse">MagiSparse</a> exchanges the small index keys and main KV on different schedules. For vision, the training stack balances work first across data-parallel ranks, then at image and token granularity: equal sample counts are a poor proxy for the cost of a long video (§3.2).</p>
+  <p>Pretraining uses zero-centered RMSNorm, weight decay on QK-Norm parameters,
+    warmup–stable–decay, a peak learning rate of 0.00002 and weight decay 0.1.
+    Each mid-training stage carries over the previous final weights but resets optimizer
+    state. Recompute YaRN scaling relative to <strong>24K</strong>, never compound it.
+    Main and index branches share rescaled frequencies. MiniMax omits YaRN's temperature
+    adjustment because the selected set stays bounded. Stage 1 warms up then decays
+    linearly; stage 2 holds the ending rate; ChatML SFT keeps stage 2's YaRN setup
+    with short warmup and cosine decay (§§2.4.4, 4.2, 5.2).</p>
+  <p>Trajectory processing combines quality filtering, exact and fuzzy deduplication,
+    benchmark decontamination and turn-level repair. A flawed turn can be rewritten
+    or excluded from the loss rather than dropping a whole long trajectory. Rebalance
+    by domain, harness and query, and tune length buckets by tokens contributed.
+    Tasks range from retrieval and aggregation to multi-document reasoning and
+    hundreds of turns. Vary the task, filesystem and operating system independently
+    of the harness. Exposure to different tool schemas and compaction policies is
+    distinct from increasing context capacity (§5.1).</p>
+  <p>At 1M, two other variables change: <a href="../inference/inference-quantization.html#m4-qat">mixed FP4/FP8
+    quantization-aware training</a> begins, and a five-layer dense DSpark drafter
+    replaces the single MTP module trained jointly from scratch. The original MTP loss
+    helps train the backbone; DSpark's loss stops at its input, so joint scheduling
+    does not imply a joint backbone gradient (§§2.4.2–3).</p>
+
+  <h3 id="muon">Why ten orthogonalization steps can still miss small directions</h3>
+  <p>Muon operates on backbone matrices. Split QKV and index queries by head, gate
+    from up, and MTP embedding from hidden projections before orthogonalizing and
+    rescaling each part. AdamW handles embeddings, LM heads, non-matrices and the
+    ViT: switching the pretrained vision encoder to Muon hurt downstream results
+    (§2.3). Per-head QK-Norm separately controls attention magnitudes.</p>
+  <p>The <a href="../foundations/optimizers.html#muon-m4">shape-based RMS target</a>
+    of 0.2 assumes the singular values of the normalized update approach one.
+    In a few early and late layers ten TF32 Polar Express iterations left small
+    directions too weak. MiniMax changed the polynomial coefficients at the same
+    iteration count. Explore one singular value at a time below.</p>
+  <figure class="figure">
+    <label for="steps">Newton–Schulz steps: <output id="count" for="steps">10</output></label>
+    <input id="steps" type="range" min="1" max="10" value="10" step="1">
+    <canvas id="spectrum" role="img" aria-label="Output singular value versus base-ten logarithm of the normalized input, after the chosen number of iterations.">Ten steps map 0.00001 to approximately 0.997 but 0.000001 to only 0.192.</canvas>
+    <div class="legend">
+      <span class="legend-item"><span class="lg"></span>M4 polynomial</span>
+      <span class="legend-item"><span class="lg dash"></span>Unit target</span>
+    </div>
+    <p id="probe" aria-live="polite"></p>
+    <figcaption class="figure-caption">The last steps flatten the large directions while the smallest still lag.
+      Computed from Eq. 37 and Table 3 (Appendix C) in JavaScript scalar arithmetic.
+      This is not a TF32 simulation, a measured layer spectrum or a reproduction of training.</figcaption>
+  </figure>
+
+  <h3 id="pipeline">Balance the costs the pipeline actually sees</h3>
+  <p>Run the replicated ViT forward on the global batch before the language pipeline.
+    Recompute vision activations for backward afterward, overlapping vision work with
+    language parameter gathers and gradient reductions. The interleaved forward/backward
+    schedule favors selective recomputation over offloading: host transfers would
+    contend with routed tokens. Release expert activations and dispatch buffers at
+    last use and limit queued host submissions during cooldown so pending receives
+    do not accumulate allocations (§3.2, Fig. 7).</p>
+  <ol>
+    <li>Assign whole samples by estimated vision cost using metadata before loading.
+      Rotate ties to avoid repeatedly burdening the same rank.</li>
+    <li>Move individual images longest-first to the least loaded rank. A cost of
+      p + αp² for p patches accounts for both projections and attention.</li>
+    <li>If a single input still dominates, split the ViT transformer blocks by token
+      and scale replicated gradients for the active group size. Fig. 8 illustrates
+      enabling this when maximum load exceeds 1.5 times the group mean, not a
+      universal threshold.</li>
+  </ol>
+  <p>For the decoder, <a href="../systems/sequence-parallelism.html#magisparse">MagiSparse</a>
+    exchanges index keys and main KV at different times and prefetches KL backward.
+    <a href="../systems/moe-parallelism.html#hot-replicas">UltraEP</a> copies hot experts
+    without blocking dispatch. When a step stalls, <a href="../systems/mfu.html#lost-time">MGraph's
+    critical-path replay</a> distinguishes the cause from ranks waiting on it.</p>
 
   <h2 id="systems">3. The storage decision starts two layers early</h2>
   <p>Suppose a coding agent returns to a definition it read many turns ago. The last query may have ignored that definition. Discarding its KV would prevent the new query from selecting it. M4 therefore separates the history it <em>retains</em> from the blocks it <em>reads</em>.</p>
   <p>In the SSD-backed configuration, the indexer for layer 12 can use the state after attention and before the MoE in layer 10. It selects layer 12's own blocks. MFlashKV can issue reads during intervening work; layer 12 waits for the last required block. The first two layers have no such head start. Try the <a href="../inference/tiered-kv-cache.html#deadline">read-deadline experiment</a> (§§2.1, 3.3.2).</p>
-  <h3>Removing a memory bottleneck can expose another limit</h3>
+  <h3 id="supernodes">Three different ways to shorten a decode step</h3>
+  <p>The Zhenwu M890 and Ascend 950DT examples in §3.3.1 report different metrics.
+    Do not add the percentages or assume all three operate against the same baseline.</p>
+  <ul>
+    <li><strong>Speculate on the softmax reference.</strong> High index scores often
+      put the maximum attention logit in the first block. Subtracting a common reference
+      multiplies numerator and denominator by the same factor. Retain it to skip repeated
+      max reductions and output rescaling; fall back to the full online update when the
+      assumption fails. Finite precision still matters. Reported gain: roughly 10% on
+      the MSA2 kernel, not total decoding.</li>
+    <li><strong>Move the indexer.</strong> Fast links leave little communication time
+      to hide selection behind. A separate device group overlaps indexing with main
+      compute instead: about 10% lower end-to-end latency at under 2% throughput cost.
+      The batch-one <a href="../systems/megakernels.html#fast-megaengine">Fast MegaEngine
+      schedule</a> shows how a two-layer dependency permits a one-layer execution lead.</li>
+    <li><strong>Fuse around tensor parallelism.</strong> Shard QK by output and O by input.
+      Overlap token redistribution and quantization, then synchronize the inputs.
+      Fuse QK with head normalization, rotation, FP8 conversion and cache writes;
+      wait for all peer-written columns before normalizing a head. Fuse O with
+      reduce-scatter to avoid writing and rereading partial sums. Reported end-to-end
+      latency reduction: about 8%.</li>
+  </ul>
+  <h3 id="power">Removing a memory bottleneck can expose another limit</h3>
   <p>During decode, small attention batches can already keep the device busy while each routed expert sees very few tokens. On non-supernode deployments MiniMax describes <a href="../inference/moe-serving.html#afd">separate attention and feed-forward pools</a>. Combining more requests helps until returning expert outputs takes longer than computing them (§3.3.3).</p>
-  <p>During sustained prefill, an expensive projection can leave the device running at a reduced clock for the next kernel. The report found that changing the projection's power demand could benefit its successors more than skipping the projection in a timing experiment. Benchmark the steady-state sequence, not just the sum of isolated kernel times (§3.3.4).</p>
+  <p>During sustained prefill, instantaneous power constraints slow projections while
+    accumulated demand progressively lowers clocks for later attention and MoE work.
+    Replacing projections with duration-matched, lower-power placeholders sped up
+    the <em>unchanged successors</em> by about 10%. This isolates a frequency-history
+    effect, not a deployable replacement (§3.3.4).</p>
+  <p>For a frequency-limited workload with throughput proportional to clock f and
+    dynamic power proportional to f<sup>κ</sup>, energy per operation scales as
+    f<sup>κ−1</sup>. The report assumes κ above two in the observed range. Lowering
+    frequency can therefore save disproportionately more power than throughput.
+    This reasoning does not apply unchanged to a bandwidth-bound kernel.</p>
+  <p>Simply restricting compute or serializing work made the constrained kernels
+    60–150% slower in the reported tests. Instead, reordering tiles and improving
+    data reuse in the output projection cut multi-layer prefill latency by nearly
+    6%, over half from downstream kernels. When communication limits progress,
+    reducing concurrent noncritical compute can also leave it more power. Compare
+    whole stages in A–B–B–A order and record clocks to expose thermal drift.</p>
 
   <h2 id="specialists">4. Scale out: give specialists different tasks</h2>
   <p>The 28 specialists are separately trained <strong>policies</strong>, not the 384 routed feed-forward experts in a layer. They train in parallel across clusters on tasks ranging from repository work to computer use. Three decisions shape the experience each policy sees (§§6.1–6.4).</p>
@@ -106,15 +270,278 @@
     <li><strong>What happens to slow trajectories?</strong> Forge can move them to a <a href="../rl/async-rl.html#forge">low-concurrency decode pool</a> while the main pool trains. It also <a href="../inference/rl-inference.html#anchor-replay">trains the draft model at actual rollout anchors</a> as the target policy changes.</li>
   </ul>
 
+  <h3 id="policy">Different rewards, one update rule</h3>
+  <p>All tracks start independently from the shared SFT checkpoint. Table 1 counts
+    nine coding, six terminal/agent, four computer-use, two each for design, science,
+    finance and other specialist work, and one security track. A track can differ
+    in environment, harness or reward even within the same domain. Mid-training
+    and RL consumed 20% and 21% of <em>pretraining</em> compute respectively; the
+    latter includes consolidation, not 21% for each expert (§1).</p>
+  <p>Specialists use CISPO (Eqs. 21–22): multiply each sampled log-probability by
+    its task advantage and a detached, upper-capped current-to-rollout probability
+    ratio. Divide the sum by total valid tokens, not trajectory count. A token above
+    the cap still supplies a gradient with bounded weight. The student later reuses
+    this update with a different advantage.</p>
+  <p>Correctness gates speed rewards on performance tasks. Computer use scores final
+    state and retains recent screenshots; office work mixes executable checks with
+    rubrics. Invalid tool calls and repeated actions can incur penalties. Long coding
+    tasks mix horizons and filter trajectories. Only when intermediate scoring is
+    meaningful and no stateful sandbox is required does the report describe training
+    on partial segments and returning intermediate states to the prompt pool (§6.2.4).</p>
+  <p>Group responses by prompt <em>and</em> effort before comparing reasoning tokens
+    and turns. The <a href="../rl/verifier-reward-design.html#effort-cost">quantile-relative
+    cost and margin proof</a> explain why long responses need not all saturate at
+    the same penalty and why a terse failure cannot outrank a success under the
+    stated binary-reward assumptions.</p>
+
+  <h3 id="drift">Two opposite small-update problems</h3>
+  <p>For an unsampled vocabulary token k, differentiating the negative advantage-weighted
+    log-probability with respect to its output row gives A × p(k) × h, with advantage A
+    and final hidden state h (Eq. 23, ignoring weighting and normalization). A single
+    residual is tiny, but nearly the whole vocabulary receives one. AdamW divides
+    its first moment by the root second moment plus ε. With a very small ε even a
+    tiny persistent residual can become a meaningful update. M4 places ε above
+    the residual scale but below informative components; no universal value is supplied.</p>
+  <p>Conversely, a useful update can disappear when a master weight is rounded for
+    FP4 rollout. The <a href="../inference/inference-quantization.html#m4-qat">master-weight
+    and rounding choices</a> address that publication problem, not AdamW amplification.
+    Check both the optimizer delta and whether the deployed representation changed.</p>
+
   <h2 id="consolidation">5. Scale in: one teacher per example, feedback per token</h2>
   <p>In multi-teacher on-policy distillation (MOPD), the student calls tools and observes their responses. The assigned domain expert scores the student's sampled tokens under that same history by batched prefill. It need not run a second environment or transmit a vocabulary-sized distribution. The <a href="../rl/distillation.html#mopd">sampled-token update</a> separates disagreement with the teacher from drift since rollout (§6.3).</p>
   <p>Equal prompt counts need not yield equal influence. If two domains each retain ten trajectories but one averages 8,000 valid tokens and the other 2,000, the first supplies 80% of the tokens under token aggregation. That is an illustrative count, not a gradient-share guarantee. Failures and filtering change it again.</p>
   <p class="note"><strong>When should the student see the end?</strong> Start by shortening both rollout and teacher scoring. Early actions often contain useful disagreements; later states can be unfamiliar to the teacher after many student choices. Once prefixes improve, extend domains where final checks matter. Figure 19 compares this schedule with full-length training from the start on DeepSWE v1.1, ProgramBench and AutomationBench. It does not establish a universal cutoff.</p>
 
-  <h2 id="evidence">6. What do the comparisons establish?</h2>
+  <h3 id="momentum">Why less momentum produced less accumulated drift</h3>
+  <p>On-policy data change with the student. A teacher can score only visited states,
+    so an overshoot that changes which states the student visits may remove the
+    feedback needed to undo it. MiniMax also hypothesizes that averaging away noise
+    before orthogonalization can amplify weak, persistent biases in directions with
+    little task signal. These explanations are distinct from the observed gap curves
+    (§6.3.3, Fig. 18).</p>
+  <p>Write the moving average as m = βm<sub>old</sub> + (1 − β)g. Before orthogonalization
+    Nesterov uses (1 − β)g + βm, so the current gradient's coefficient is
+    <strong>1 − β²</strong>, not 1 − β. At β = 0.80 that is 36%. For independent
+    equal-variance noise in steady state, the current term contributes variance
+    proportional to (1 − β²)²; the older term contributes β⁴(1 − β)/(1 + β).
+    The current share is therefore about 74%, not 36%. This calculation concerns
+    the linear input, not the nonlinear final update.</p>
+  <p>Reducing β from 0.95 to 0.80 made successive directions less persistent.
+    The reported 100-step router displacement ratio was 0.464 across 64 layers
+    versus 0.466 predicted under pure noise. The mean expert-minus-rollout log
+    gap settled near −0.048 instead of −0.060. At 0.50 the current variance share
+    reaches 96.4% but the plateau did not improve further. A signed gap approaching
+    zero is not a task success rate.</p>
+  <h3 id="horizons">Spend the next GPU-hour where supervision still helps</h3>
+  <p>Figure 19 reports that the prefix stage closed roughly 80% or more of the
+    expert score gap at about 10–15% of the full-length run's GPU-hours on the three
+    shown tasks. With expansion, students approached or slightly exceeded the expert
+    within 40% of that budget. The full-length baselines on DeepSWE and ProgramBench
+    remained below their experts after more than 2.5 times the staged compute.
+    These ratios compare consolidation runs, not the cost of training the teachers.</p>
+  <p>Choose domain weights using expert gains, out-of-domain behavior, token efficiency
+    and how hard the capability is to transfer. At stage boundaries inspect success,
+    signed gaps by effort, retention after environment/scoring failures and filtering,
+    and actual valid-token shares. Change the student starting point, data, weights,
+    active teachers or horizon accordingly. Forward-only scoring lets newly improved
+    teachers enter between stages. Section 7 acknowledges conflicting behaviors:
+    the final model does not always retain both an expert's quality and its efficiency.</p>
+
+  <h2 id="forge">6. Forge: which state survives a role change?</h2>
+  <p>Follow an interaction through <a href="../rl/harnessed-agentic-rl.html#aflow">AFlow's
+    gateway</a>. The session survives many inference calls. Forge separates vision
+    encoding, prefill and decode, but reuses much of the accelerator pool for training.
+    The <a href="../rl/async-rl.html#forge">iteration timeline</a> explains why a scheduler
+    forecasting tool completions can beat one reacting to queue length (§6.4, Figs. 20–24).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Artifact</th><th scope="col">Safe reuse</th><th scope="col">When that breaks</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Token prefix and KV</th><td>Migrate both to finish a slow request under the same policy. Record behavior log-probabilities and versions per segment.</td><td>After weight sync, keep tokens but rebuild policy KV. Session continuity is not cache validity.</td></tr>
+        <tr><th scope="row">Visual features</th><td>With frozen ViT and projector and bitwise-aligned preprocessing, reuse rollout embeddings across turns and training.</td><td>On a miss, shared encoders act as a remote stage before stage 0. Stream features per micro-batch over RDMA. Recompute if the producing model or input changes.</td></tr>
+        <tr><th scope="row">Call prefixes</th><td><a href="../rl/harnessed-agentic-rl.html#tree-msa">Tree-MSA</a> shares matching ancestors, not rewards. Unpack positions for each call's loss.</td><td>Rewrites fork the tree. Crossing a row boundary requires replicating ancestors, not reading a sibling.</td></tr>
+        <tr><th scope="row">Expert routes and draft starts</th><td><a href="../systems/moe-parallelism.html#hot-replicas">Route counts</a> inform placement; <a href="../inference/rl-inference.html#anchor-replay">actual draft starts</a> guide DSpark supervision.</td><td>These are predictions or training examples, not immutable decisions for a changed policy.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Shared encoding also removes raw images and ViT activations from trainers and
+    isolates variable vision work from the language pipeline. MiniMax reports a 4.6%
+    average end-to-end throughput gain on multimodal RL workloads, not a generic
+    improvement for text rollouts (§6.4.2).</p>
+
+  <h3 id="switching">Serve more teachers than physical scoring instances</h3>
+  <p>Table 1's 28 tracks describe the M4 recipe. Section 6.4.1 separately describes
+    experiments with over 40 scorers; this is not a revised track count. With skewed
+    traffic, preloading weight shards into pooled memory lets an instance change
+    experts via RDMA rather than waiting on a filesystem. The reported switch for a
+    3T-class model falls from over 100 seconds to under 10. Compressed differences
+    from a common base occupy 1–10% of a full checkpoint and are decompressed on
+    device. That is a storage fraction, not a measured multiplier on switch speed.</p>
+  <p>The same Checkpoint Service converts layouts across roles. Active and standby
+    nodes supply DRAM and SSD capacity for states, prefix KV and visual embeddings.
+    Standbys can run preemptible rollout work until needed for failover.</p>
+  <h3 id="recovery">Match the recovery boundary to the failure</h3>
+  <ul>
+    <li><strong>Trainer progress:</strong> snapshot weights and optimizer state
+      asynchronously each iteration alongside sync and rollout. Reassign host buffers
+      to KV only after persistence. The stated recovery objective is at most one
+      iteration of lost progress.</li>
+    <li><strong>Inference process crash:</strong> a separate local process holds live
+      accelerator weight handles. A replacement can reclaim them in about seven
+      seconds while the sandbox and token prefix persist. This is not a full restart time.</li>
+    <li><strong>Machine failure:</strong> replace the node and restore from the memory
+      pool. Device handles on the lost machine cannot help. Compare the
+      <a href="../systems/mfu.html#lost-time">pretraining restart path</a> (§6.4.3).</li>
+  </ul>
+
+  <h2 id="evidence">7. What do the comparisons establish?</h2>
   <p>MiniMax reports higher pass rates at about 80% of the output length for joint turn and length penalties versus length alone on DeepSWE v1.1 across two harnesses (Fig. 16). That is a narrower claim than saying that the model is faster on arbitrary desktop tasks. Section 7 explicitly reports interaction overhead and competition for window focus.</p>
-  <p>For the broader results, Appendix B distinguishes in-house runs, third-party runs and published scores. Check harness and budget before ranking checkpoints. Figure 1 compares complete serving configurations, not identical software on two chips. Figure 2 separates measured RL scaling from projected gains. Neither a million-token input limit nor a selected demonstration measures reliable completion across that entire horizon.</p>
+  <p>The main evaluation uses maximum effort; default sampling is temperature 1,
+    top-p 0.95. Table 2 reports the highest open-weight score on 27 of 30 comparisons,
+    with exceptions on Terminal Bench 4.1, PMPP-Hard and GDPx. This counts heterogeneous
+    comparisons, not wins under a common protocol. Scores are rounded for display;
+    missing results are not zeros.</p>
+  <h3 id="effort">The same effort label buys different amounts of computation</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Fig. 28</th><th scope="col">Scores: low → medium → high → xhigh → max</th><th scope="col">Gain / output-token ratio, max vs. low</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Code++</th><td>32.0 → 40.0 → 47.0 → 49.0 → 50.3</td><td>+18.3 points / 1.5×</td></tr>
+        <tr><th scope="row">OSWorld v2.1</th><td>69.4 → 74.6 → 75.0 → 78.4 → 80.0</td><td>+10.6 points / 1.9×</td></tr>
+        <tr><th scope="row">Frontier Finance</th><td>56.7 → 59.9 → 61.5 → 62.6 → 64.1</td><td>+7.4 points / 5.7×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Appendix B changes how to read those numbers. Code++ averages eight runs on each
+    of 50 tasks, with different harnesses across models. M4's OSWorld run uses the
+    Full Set, not the Offline Set used for one comparator. Frontier Finance uses
+    majority voting over three judge runs. Do not read a token multiplier as a wall-clock
+    multiplier or infer absolute budgets from these ratios.</p>
+  <p>For ProgramBench, 40.0 versus the next open result of 31.5 mixes an OpenCode
+    v2.2.7 rerun with published scores. On Code Arena, Appendix B specifies AutoEval
+    for M4 versus human votes for peers despite the broader human-vote description
+    in §6.5.1. By contrast, PMPP-Hard fixes the harness across models but uses only
+    one run per task. Analog Design Bench uses three runs per task for M4 versus
+    one for Fable 5.2. YC-Bench reports mean net worth over three seeds with the
+    most recent 20 turns retained, not a pass percentage. No comparison here
+    supplies a paired confidence interval.</p>
+  <h3 id="artifacts">Test the artifact, not the agent's description</h3>
+  <ul>
+    <li><strong>Composite design:</strong> compare exported elevations at 2,002
+      matched positions on a 10 m simulation grid against a 4 m reference. The
+      median absolute discrepancy was 0.30 m but the maximum 14.1 m. For a mechanical
+      visualization, the animation and plotted displacements must refer to the
+      same simulation instant even during slow motion (§6.6.1).</li>
+    <li><strong>Finance:</strong> Finance-Last-Exam combines independent recalculation
+      with expert rubrics. A workbook can recalculate perfectly yet double-count
+      installments or treat reserve snapshots as incremental payments. Reconcile
+      source totals, enforce reporting cutoffs and check the decision narrative
+      separately (§6.6.4).</li>
+    <li><strong>Chip design:</strong> distinguish editable analog schematics and
+      circuit simulation from a digital FPGA demonstration. The latter reports
+      49.2 million bit-exact test vectors and 136 µs for one 32K-context
+      <em>MSA</em> layer at 100 MHz. That is not MSA2 or end-to-end M4 latency
+      (§6.6.5).</li>
+  </ul>
+  <p class="note">Figure 1's 1,589 tokens/s per chip at 100 tokens/s per user on
+    Ascend 950DT compares complete configurations against external InferenceX
+    results, not identical software on two chips. Figure 2's extension beyond
+    observed RL compute is a projection; Fig. 17 changes mixtures between stages.
+    The authors also flag incomplete mid-training data evaluation, uneven domain
+    coverage, artifact/report mismatches and unreliable effort allocation. Neither
+    a million-token input limit nor selected demos establish a completion rate.</p>
   <footer>Compare <a href="kimi-k3.html">Kimi K3's teacher assignment</a> · <a href="../rl/rl-scaling.html">Reading RL scaling curves</a> · <a href="../index.html#models-minimax">MiniMax family</a></footer>
 </main>
+<script>
+(() => {
+  // Appendix C, Table 3: steps 4 through 7 use the same polynomial.
+  const middle = [3.640357367, -4.583299393, 1.733817117];
+  const schedule = [
+    [4.732508849, -12.335020239, 8.796253262],
+    [4.471004450, -7.504230597, 3.612792015],
+    [3.545602705, -4.209203492, 1.447531864],
+    middle, middle, middle, middle,
+    [3.087466682, -3.887196433, 1.470488208],
+    [2.379997469, -2.344821481, 0.926746169],
+    [2, -1.5, 0.5]
+  ];
+  function mapped(s, steps) {
+    for (let i = 0; i < steps; i++) {
+      const [a, b, c] = schedule[i];
+      s *= a + s * s * (b + c * s * s);
+    }
+    return s;
+  }
+
+  const slider = document.getElementById('steps');
+  const canvas = document.getElementById('spectrum');
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  function drawPlot(canvas, cfg) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const left = 40, top = 30, right = w - 14, bottom = h - 48;
+    const X = x => left + (x - cfg.xMin) / (cfg.xMax - cfg.xMin) * (right - left);
+    const Y = y => bottom - (y - cfg.yMin) / (cfg.yMax - cfg.yMin) * (bottom - top);
+    ctx.font = '12px system-ui';
+    ctx.fillStyle = cssVar('--muted');
+    ctx.strokeStyle = cssVar('--border');
+    ctx.fillText('Output singular value', left, 16);
+    ctx.textAlign = 'center';
+    ctx.fillText('log₁₀(input singular value)', (left + right) / 2, h - 7);
+    for (const x of cfg.xTicks) {
+      ctx.beginPath(); ctx.moveTo(X(x), top); ctx.lineTo(X(x), bottom); ctx.stroke();
+      ctx.fillText(x, X(x), bottom + 18);
+    }
+    ctx.textAlign = 'right';
+    for (const y of cfg.yTicks) {
+      ctx.beginPath(); ctx.moveTo(left, Y(y)); ctx.lineTo(right, Y(y)); ctx.stroke();
+      ctx.fillText(y, left - 7, Y(y) + 4);
+    }
+    ctx.strokeStyle = cssVar('--muted');
+    ctx.beginPath(); ctx.moveTo(left, bottom); ctx.lineTo(right, bottom); ctx.lineTo(right, top); ctx.stroke();
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left, top, right - left, bottom - top); ctx.clip();
+    for (const series of cfg.series) {
+      ctx.strokeStyle = cssVar(series.color);
+      ctx.lineWidth = series.width;
+      ctx.setLineDash(series.dash || []);
+      ctx.beginPath();
+      for (let i = 0; i <= 1024; i++) {
+        const x = cfg.xMin + (cfg.xMax - cfg.xMin) * i / 1024;
+        if (i === 0) ctx.moveTo(X(x), Y(series.fn(x)));
+        else ctx.lineTo(X(x), Y(series.fn(x)));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function render() {
+    const steps = Number(slider.value);
+    document.getElementById('count').textContent = steps;
+    document.getElementById('probe').textContent = [-6, -5, -3].map(
+      x => `10^${x} → ${mapped(10 ** x, steps).toPrecision(4)}`
+    ).join('   ·   ');
+    drawPlot(canvas, {
+      xMin: -8, xMax: 0, yMin: 0, yMax: 1.5,
+      xTicks: [-8, -6, -4, -2, 0], yTicks: [0, 0.5, 1, 1.5],
+      series: [
+        {fn: () => 1, color: '--muted', width: 2, dash: [6, 5]},
+        {fn: x => mapped(10 ** x, steps), color: '--accent', width: 2.5}
+      ]
+    });
+  }
+  slider.addEventListener('input', render);
+  let frame;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(render);
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+  render();
+})();
+</script>
 </body>
 </html>
