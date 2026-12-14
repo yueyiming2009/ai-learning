@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="A report-based case study of Reflection's Beam 2.0: controlled BPB evaluation, norm-pinned residual streams, MuonH, exact quantile routing, code data, GLAD-MTP, and training goodput.">
+  <title>Beam &mdash; Pretraining, Evaluation, and Runtime Co-Design</title>
+  <link rel="canonical" href="https://yueyiming2009.github.io/ai-learning/models/beam.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <script>
+    MathJax = {tex: {inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']]},
+      options: {skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre']}};
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      --bg: #fff; --surface: #f8f9fa; --border: #e8eaed; --text: #1a1a2e;
+      --muted: #6b7280; --accent: #a21caf; --accent-light: #fdf4ff;
+      --nav-bg: rgba(255,255,255,0.94);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #0f1115; --surface: #171b21; --border: #303541; --text: #e5e7eb;
+        --muted: #a1a1aa; --accent: #e879f9; --accent-light: #28152d;
+        --nav-bg: rgba(15,17,21,0.94);
+      }
+    }
+    body { margin: 0; font: 16px/1.75 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    nav { position: sticky; top: 0; z-index: 100; display: flex; align-items: center; gap: 20px; height: 52px; padding: 0 24px; background: var(--nav-bg); border-bottom: 1px solid var(--border); }
+    .nav-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 0.9rem; font-weight: 600; white-space: nowrap; text-decoration: none; }
+    .nav-links { display: flex; flex: 1; gap: 14px; min-width: 0; overflow-x: auto; }
+    .nav-links a { font-size: 0.82rem; white-space: nowrap; text-decoration: none; color: var(--muted); }
+    .hero { background: linear-gradient(135deg, #701a75, #a21caf); color: white; padding: 48px 24px; text-align: center; }
+    .hero h1 { font-size: clamp(1.6rem, 4vw, 2.4rem); line-height: 1.3; margin: 12px 0; }
+    .hero p { max-width: 760px; margin: 0 auto; }
+    .page-wrap { max-width: 940px; margin: 0 auto; padding: 32px 24px 64px; }
+    h2, h3, [id] { scroll-margin-top: 72px; }
+    h2 { margin-top: 40px; border-bottom: 1px solid var(--border); padding-bottom: 8px; font-size: 1.35rem; }
+    h3 { margin-top: 26px; font-size: 1.05rem; }
+    p, li, td { overflow-wrap: anywhere; }
+    li { margin: 8px 0; }
+    code { font: 0.88em ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--surface); padding: 2px 5px; border-radius: 4px; }
+    .note, .model-map { padding: 16px 20px; margin: 20px 0; border-left: 4px solid var(--accent); background: var(--accent-light); }
+    .table-wrap, .equation { overflow-x: auto; margin: 20px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; vertical-align: top; padding: 10px 12px; border: 1px solid var(--border); }
+    th { background: var(--surface); }
+    caption, .muted, .figure-caption { color: var(--muted); font-size: 0.88rem; text-align: left; }
+    caption { padding-bottom: 8px; }
+    .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 20px 0; }
+    .flow div { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--surface); }
+    .flow strong, .flow span { display: block; }
+    .flow span { font-size: 0.88rem; }
+    .figure { border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 20px 0; }
+    .figure svg { display: block; width: 100%; height: auto; color: var(--accent); }
+    .figure-caption { margin: 12px 0 0; }
+    footer { border-top: 1px solid var(--border); padding: 24px; text-align: center; color: var(--muted); font-size: 0.85rem; }
+    @media (max-width: 600px) { nav { padding: 0 12px; gap: 14px; } .page-wrap { padding: 24px 16px 48px; } th, td { padding: 8px; } }
+  </style>
+</head>
+<body>
+<nav aria-label="Page navigation">
+  <a class="nav-brand" href="../index.html" aria-label="Home - all notes">
+    <svg class="nav-home" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+    Beam
+  </a>
+  <div class="nav-links">
+    <a href="../index.html#models-reflection">Reflection family</a><a href="#snapshot">Model</a>
+    <a href="#evaluation">Evaluation</a><a href="#stability">Stability</a><a href="#routing">Routing</a>
+    <a href="#data">Data</a><a href="#mtp">GLAD-MTP</a><a href="#runtime">Runtime</a>
+    <a href="#evidence">Evidence</a><a href="#sources">Sources</a>
+  </div>
+</nav>
+<header class="hero">
+  <h1>Beam &mdash; Pretraining, Evaluation, and Runtime Co-Design</h1>
+  <p>A larger sparse model is only part of the story: measure the recipe on controlled
+    holdouts, constrain unstable dynamics, and turn faster steps into retained progress.</p>
+</header>
+<main class="page-wrap">
+  <aside class="model-map" id="model-context" aria-label="Model identity, lineage, and coverage">
+    <p><strong><a href="../index.html#models-reflection">Reflection Beam family</a> &middot; Report-based model map</strong></p>
+    <p><strong>Lineage:</strong> Beam 2.0 follows Beam 1.0 as a model generation. The report's
+      comparisons establish release succession and recipe changes, not initialization from
+      a Beam 1.0 checkpoint.</p>
+    <p><a href="#snapshot">Architecture</a> &middot; <a href="#evaluation">Training evidence</a> &middot;
+      <a href="#data">Corpus</a> &middot; <a href="#mtp">Drafting</a> &middot;
+      <a href="#runtime">Systems</a> &middot; <a href="#evidence">Disclosure limits</a></p>
+    <p><strong>Coverage:</strong> the December 8, 2026 pretraining account, checked December 14.
+      Midtraining and post-training were still in progress in that account.</p>
+  </aside>
+  <div class="note"><strong>Evidence boundary.</strong> Model facts and measured gains below
+    are <a href="#source-beam">Reflection-reported</a>, not independently reproduced. This is
+    not a complete architecture/configuration, a training implementation, or verification
+    that Beam 2.0 weights and a license are available.</div>
+
+  <h2 id="snapshot">1. What changed between the reported generations?</h2>
+  <div class="table-wrap">
+    <table>
+      <caption>Beam 1.0 comparisons are those supplied in the Beam 2.0 report.</caption>
+      <thead><tr><th scope="col">Quantity</th><th scope="col">Beam 1.0 / Beam Base</th><th scope="col">Beam 2.0 Base</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Stored / active parameters</th><td>501B / 23B</td><td>839B / 39B</td></tr>
+        <tr><th scope="row">Training tokens</th><td>23.8T</td><td>30.7T, at 32K context</td></tr>
+        <tr><th scope="row">Residual stream</th><td>One stream; depth scaling and SandwichNorm</td><td>Four streams with pinned per-token L2 norms</td></tr>
+        <tr><th scope="row">Optimizer</th><td>AdamC</td><td>MuonH with separate Adam embedding/head updates</td></tr>
+        <tr><th scope="row">Global token batch</th><td>50M</td><td>134M</td></tr>
+        <tr><th scope="row">Run goodput</th><td>76.9%</td><td>92.4%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Beam 2.0 has 60 layers interleaving local and global attention. Each MoE layer
+    activates eight of 256 experts per token. Active parameters describe sparse computation,
+    not the memory needed to store all experts. The report does not supply a full layer
+    schedule, attention-window specification, or reproducible parallelism configuration.</p>
+  <p>The claimed <strong>2.03&times; compute-efficiency improvement</strong> is a recipe-level
+    comparison against Beam Base on held-out loss. It is not a 2.03&times; wall-clock
+    speedup, an isolated architecture ablation, or a downstream capability multiplier.
+    See <a href="../systems/mfu.html#mai-accounting">quality/FLOP, MFU, and goodput accounting</a>.</p>
+
+  <h2 id="evaluation">2. Measure the same prediction problem</h2>
+  <p>The main evaluation reports <a href="../foundations/perplexity.html#units">bits per byte
+    (BPB)</a> on private code, recent papers, and recent web text. &ldquo;Overall&rdquo; is an
+    <strong>equal-weight mean of the three domain scores</strong>, not a byte-weighted
+    union of the corpora. BPB fixes the reporting denominator across tokenizers; it does
+    not fix differences in conditioning context or scored content.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Control</th><th scope="col">Reported experiment</th><th scope="col">Interpretation limit</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Held-out sourcing</th><td>Private code from five repositories; papers after November 1 and web text after October 14, 2026; additional fuzzy decontamination.</td><td>Private or post-cutoff sourcing reduces some overlap risks; it does not prove zero contamination for every evaluated model.</td></tr>
+        <tr><th scope="row">Representation</th><td>Score identical target-code bytes in 300 matched files while varying headers and neighboring-file context; mask that extra material from loss.</td><td>Masking a header removes its direct loss, not its effect on later predictions. Repository packs change both formatting and information.</td></tr>
+        <tr><th scope="row">Checkpoint identity</th><td>For models without public base checkpoints, fine-tune on pretraining-formatted documents before evaluation (&ldquo;base recovery&rdquo;).</td><td>A recovered checkpoint is not an observed original base model. The tuning intervention belongs in the comparison record.</td></tr>
+        <tr><th scope="row">Cross-lab alignment</th><td>Use shared model anchors to map private-code measurements onto another private-code scale with an affine transform.</td><td>An approximate cross-corpus alignment is not direct evaluation on one shared dataset.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Representation choices changed some rankings: Beam led the formatted private-code
+    settings, while Amazon Ergo led raw files. The main code evaluation uses raw single
+    files. The article's aggregate ranking should therefore not be shortened to
+    &ldquo;best on every code evaluation.&rdquo;</p>
+  <h3 id="scaling">A forecast must exclude the point it predicts</h3>
+  <p>A fit on scaling-ladder tiers T1&ndash;T3 predicted 0.3784 BPB versus 0.3823 observed
+    for Beam 2.0, which was held out of the fit: approximately 1% relative error over
+    360.9&times; training-compute extrapolation. By contrast, fuzzy-decontaminated
+    in-corpus holdouts made the large model look much better than the scaling forecast.
+    That is consistent with residual overlap/memorization, but the experiment does not
+    isolate that explanation. Keep this distinction beside
+    <a href="../transformer/scaling-laws.html#fitting">scaling-fit uncertainty</a> and
+    <a href="../evaluation/model-evaluation.html#loss">the held-out scoring contract</a>.</p>
+
+  <h2 id="stability">3. Bound the state, the activations, and the updates</h2>
+  <p>Beam's four-stream residual is described as an L2 adaptation of
+    <a href="../transformer/hyper-connections.html#mhc">mHC</a>, inspired by nGPT.
+    Attention and MoE layers read learned combinations of the streams and write back
+    using FP32 rotations, with per-token stream norms pinned at unit length. This is
+    <strong>not simply the same Sinkhorn-projected mixing matrix</strong> used in the
+    mHC explanation.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 760 220" role="img" aria-labelledby="streams-title streams-desc">
+      <title id="streams-title">Four norm-pinned residual streams around a sublayer</title>
+      <desc id="streams-desc">Four incoming streams feed a learned read. An attention or MoE sublayer produces an update used by an FP32 rotational write, producing four norm-pinned outgoing streams. This is a conceptual schematic, not the undisclosed implementation.</desc>
+      <defs><marker id="stream-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="currentColor"/></marker></defs>
+      <g fill="var(--surface)" stroke="currentColor" stroke-width="1.5">
+        <rect x="10" y="35" width="125" height="150" rx="8"/>
+        <rect x="175" y="65" width="120" height="90" rx="8"/>
+        <rect x="335" y="65" width="120" height="90" rx="8"/>
+        <rect x="495" y="65" width="120" height="90" rx="8"/>
+        <rect x="655" y="35" width="95" height="150" rx="8"/>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#stream-arrow)">
+        <path d="M135 110H172"/><path d="M295 110H332"/><path d="M455 110H492"/>
+        <path d="M615 110H652"/><path d="M72 35V15H555V62"/>
+      </g>
+      <g fill="var(--text)" font-family="sans-serif" font-size="15" text-anchor="middle">
+        <text x="72" y="75">s1, s2, s3, s4</text><text x="72" y="108">per token</text><text x="72" y="142">unit L2 norms</text>
+        <text x="235" y="103">Learned</text><text x="235" y="128">read</text>
+        <text x="395" y="103">Attention</text><text x="395" y="128">or MoE</text>
+        <text x="555" y="103">FP32</text><text x="555" y="128">rotation/write</text>
+        <text x="702" y="100">4 streams</text><text x="702" y="130">unit norms</text>
+      </g>
+    </svg>
+    <figcaption class="figure-caption">Reported information-flow pattern, not an operator-level
+      architecture specification. The report attributes a 20&ndash;25% compute-efficiency
+      gain across its ladder to this design, for under 0.1% additional parameters.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Intervention</th><th scope="col">What it constrains</th><th scope="col">Do not conflate it with</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">SiTU-GLU</th><td>Smooth tanh soft-caps on both gate and up branches bound the activations entering the down-projection.</td><td>A complete quantization format or a guarantee of matching low-precision outputs. <a href="kimi-k3.html#moe">Kimi K3</a> already uses this activation family.</td></tr>
+        <tr><th scope="row">MuonH</th><td>Muon-style orthogonalized updates combined with Hyperball norm constraints on 2D matrices, including the router.</td><td>Ordinary weight decay or a published drop-in implementation of the Beam optimizer.</td></tr>
+        <tr><th scope="row">Embedding/head exception</th><td>Adam updates with row norms pinned.</td><td>A universal rule that every 2D tensor should receive Muon.</td></tr>
+        <tr><th scope="row">Activation-gradient clipping</th><td>Backward signals; the threshold is fitted across model size and overtraining ratio.</td><td>Forward activation soft-caps or clipping only the final aggregate parameter gradient.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The reported 5.6B comparison reduced loss/gradient-norm spikes from 63/25 to 0/1
+    under MuonH. That bounded experiment is not proof of spike-free behavior in every
+    architecture. The <a href="../foundations/optimizers.html#muon">optimizer guide</a>
+    owns the general update mechanics and recipe-specific parameter assignments.</p>
+
+  <h2 id="routing">4. Exact quantiles are a distributed-systems choice too</h2>
+  <p>Auxiliary-loss-free routing adjusts selection biases instead of adding a global
+    balancing gradient. Fixed-step bias updates can lag rapid routing changes.
+    Quantile balancing instead sets a bias from the previous batch's score distribution.
+    The basic mechanism is not new to Beam:
+    <a href="kimi-k3.html#moe">Kimi K3</a> already supplies a related quantile controller.</p>
+  <p>The new reported implementation computes quantiles exactly using <strong>four rounds
+    of 256-bin distributed radix histograms</strong>, rather than gathering every routing
+    score or approximating the distribution with a fixed histogram. Conceptually, a radix
+    selection repeatedly narrows the value range containing the desired order statistic
+    using distributed counts. The article does not provide the numeric encoding, tie
+    policy, or a complete kernel from which to reproduce its communication claim.</p>
+  <p>Exact statistics for the previous batch do not guarantee perfect balance on the next
+    batch. Beam also retains a <strong>sequence-level balancing loss</strong>, intended to
+    support balance through downstream RL distribution shifts. The report attributes an
+    approximately 5&times; reduction in early peak expert load on its ladder to the new
+    balancing method. See <a href="../transformer/moe-routing.html">routing</a> for selection
+    and mixture weights, and <a href="../systems/moe-parallelism.html">MoE parallelism</a>
+    for why the busiest expert can determine the step time.</p>
+
+  <h2 id="data">5. Code relationships and language coverage are training inputs</h2>
+  <p>Reflection reports adding roughly 4T unique tokens to Beam Base's 13.7T, reducing
+    corpus-weighted repetition despite the longer run. Code curation groups related
+    project files following dependency graphs and adds pull requests and annotated
+    edits, with formatting and duplication controls. This is pretraining on development
+    artifacts, not by itself an executable software-engineering RL environment.</p>
+  <p>For multilingual data, the report describes revised language proportions, better
+    quality classifiers, within-language selection that maintains topic distribution,
+    and more multilingual STEM content. It does not disclose the graph builder, full
+    mixtures, or isolated per-component gains. The reusable questions belong in
+    <a href="../transformer/pretraining-data.html">pretraining data curation and packing</a>;
+    the model-specific choices stay here.</p>
+
+  <h2 id="mtp">6. GLAD-MTP: give deeper draft steps the same kind of input</h2>
+  <p>GLAD-MTP uses one reused layer operating on the main model's four final streams.
+    Its purpose is to keep drafting useful beyond the depths seen in training:</p>
+  <div class="flow" aria-label="Three mechanisms in the reused GLAD-MTP layer">
+    <div><strong>Grounded re-entry</strong><span>Start every draft step from a fresh copy of the main model's final streams, rather than only the previous draft state.</span></div>
+    <div><strong>Latent carry</strong><span>From step two, inject the previous draft output through a learned projection.</span></div>
+    <div><strong>Anchored attention</strong><span>Attend to keys and values fixed at the first draft step.</span></div>
+  </div>
+  <p>Training uses two depths, with cross-entropy on the first step and an end-to-end
+    total-variation objective toward the main model's distribution. The report's argument
+    is structural: step two already has the input types used by later unrolled steps.
+    It is not a proof of arbitrarily long accurate drafting. Shared weights alone are
+    also not the novelty; <a href="glm-5.html#mtp">GLM-5's recurrent MTP</a> already has them.</p>
+  <p>Reflection reports 30&ndash;50% faster rollout generation. The article does not
+    establish that gain for every serving batch, temperature, or draft length.
+    <a href="../transformer/multi-token-prediction.html">MTP</a> owns training objectives;
+    <a href="../inference/speculative-decoding.html#acceptance">speculative decoding</a>
+    owns the acceptance/correction procedure needed to preserve the target distribution.</p>
+
+  <h2 id="runtime">7. Goodput needs both recovery and diagnosis</h2>
+  <p>The GB300 run combines custom kernels and host-side throughput tuning with reduced
+    recovery time. Reported interventions include tighter NCCL timeouts, faster gang
+    startup, precompiled image imports, single-reader/broadcast checkpoint restores,
+    deterministic execution, and activation-recompute fingerprints with automatic replay
+    on suspicious spikes or NaNs.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Reported result</th><th scope="col">What it does not mean</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">76.9% &rarr; 92.4% goodput</th><td>Not 92.4% MFU and not an isolated estimate of the monitoring agent's causal contribution.</td></tr>
+        <tr><th scope="row">Median recovery: 9.5 &rarr; 6.3 minutes</th><td>Not a guarantee on tail recovery time or time to correct fault identification.</td></tr>
+        <tr><th scope="row">Zero rewinds, versus nine before</th><td>Not zero interruptions: the report separately describes 195 job stops.</td></tr>
+        <tr><th scope="row">160 of 195 stops automatically diagnosed</th><td>Coverage of reported stops, not independently established diagnostic accuracy or autonomous repair.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Per-rank phase timelines and GPU traces support a monitoring agent built on Mirror,
+    correlating kernel logs, power, link state, and rank progress. The article does not
+    publish its complete agent configuration or intervention permissions. Use
+    <a href="../systems/training-observability.html">training reliability and autonomous
+    diagnosis</a> for a general, explicitly recommended operating contract; compare
+    <a href="../systems/yolo.html#recovery">YOLO's separately reported recovery design</a>.</p>
+
+  <h2 id="evidence">8. What this case study establishes</h2>
+  <p>The useful lesson is a chain of conditional evidence: a cleaner validation problem
+    supports recipe selection; bounded states and updates support a larger stable run;
+    implementation and recovery determine how much of that run becomes retained progress.
+    The article does not isolate every link in that chain with a controlled ablation.</p>
+  <ul>
+    <li><strong>Observed in the source:</strong> reported model/run settings, selected ladder
+      experiments, held-out evaluations, and operational statistics.</li>
+    <li><strong>Still undisclosed or unverified here:</strong> full data/configuration,
+      optimizer and routing kernels, complete monitoring policy, matched end-to-end serving
+      results, and Beam 2.0 checkpoint/license availability.</li>
+    <li><strong>Not established:</strong> a universal intelligence/safety scale, measured
+      superiority on every domain, or a completed post-training recipe.</li>
+  </ul>
+
+  <h2 id="sources">Sources and next reading</h2>
+  <ol>
+    <li id="source-beam">Reflection team,
+      <a href="https://reflection.ai/blog/pretraining-beam2">Pretraining Beam 2.0</a>,
+      December 8, 2026. Primary source for the model facts and reported measurements.</li>
+    <li><a href="../evaluation/model-evaluation.html">Evaluating Language Models</a> and
+      <a href="../transformer/scaling-laws.html">Neural Scaling Laws</a> for reusable
+      measurement and extrapolation principles.</li>
+    <li><a href="kimi-k3.html">Kimi K3</a>, <a href="glm-5.html">GLM-5</a>, and
+      <a href="mai-base-2.html">MAI-Base-2</a> for neighboring recipes, not asserted
+      checkpoint ancestors or matched benchmarks.</li>
+  </ol>
+</main>
+<footer><a href="../index.html#models-reflection">Models &amp; Families</a> &middot;
+  <a href="../transformer/pretraining-data.html">Pretraining Data</a> &middot;
+  <a href="../systems/training-observability.html">Training Reliability</a></footer>
+</body>
+</html>

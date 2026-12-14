@@ -100,6 +100,9 @@ generative objective: masked/uniform-token corruption, same-position denoising, 
 cross-entropy, and blockwise sampling, with an interactive generation-order comparison.
 The [training lifecycle](docs/transformer/model-training-lifecycle.html) connects these
 mechanisms across stages; named-model case studies are grouped in Models & Families below.
+[Pretraining data](docs/transformer/pretraining-data.html) connects provenance, held-out
+boundaries, code/edit context, multilingual curation, realized mixtures, repetition, and
+packing contracts, with an interactive filter-retention example.
 [Long-context scaling](docs/transformer/long-context-scaling.html) owns the adaptation path:
 YaRN, SSMax and LeRoPE, checkpoint-specific recipes, training-stage evidence, and separate
 quality/runtime gates. RoPE and attention derivations remain on their existing pages.
@@ -132,6 +135,10 @@ substrate, the per-block wrapping order, async TP, float8, reshardable checkpoin
 communication, custom kernels, deterministic training, MoE memory bounds, and goodput-driven
 checkpoint/recovery). The comparison distinguishes public adoption choices from YOLO's
 report-only design evidence; no controlled head-to-head YOLO benchmark is disclosed.
+[Training reliability](docs/systems/training-observability.html) connects rank/fleet
+telemetry, deterministic replay, checkpoint recovery, and permission-bounded autonomous
+diagnosis. Its diagnostic-delay plot is analytical; operational recommendations are
+separate from Beam's reported results and public component contracts.
 [TVM & FFI](docs/systems/tvm-ffi.html) separates model/kernel compilation from the
 cross-language runtime boundary, with Python/C++ CPU lessons, DLPack tensor ownership,
 GPU stream contracts, and an interactive call-overhead model.
@@ -211,6 +218,7 @@ in their own domains.
 | OpenAI GPT | [GPT-6 Astra](docs/models/gpt-6-astra.html) distinguishes public behavior/evaluations from undisclosed architecture and training. |
 | TypeSafe Jev | [Jev](docs/models/jev.html) connects its decision interface, calibration, serving, and unconfirmed implementation hypotheses. |
 | TML Inkling | [Inkling 2 Small & Mini](docs/models/inkling-2.html) covers hybrid-attention MoE architectures, Mini's gated loops and pruning/healing, Small's staged curriculum and unified RL, and native mixed-precision training. Mini's internal teacher-data transfer is not asserted Small-checkpoint inheritance. |
+| Reflection Beam | [Beam](docs/models/beam.html) joins the reported Beam 2.0 pretraining architecture, data, GLAD-MTP, runtime, and controlled BPB evaluation. Beam 1.0 comparisons establish release succession, not checkpoint ancestry or a completed 2.0 post-training release. |
 
 Checkpoint inheritance, teacher-data transfer, design reuse, and release succession are
 different edges. Family grouping never establishes an otherwise undisclosed parent checkpoint.
