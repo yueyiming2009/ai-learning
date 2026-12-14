@@ -753,6 +753,19 @@ separate async
   distinguishes <code>pg_tis_clipfrac</code> from <code>pg_clipfrac</code> and maps these
   signals to concrete failure modes.</p>
 
+  <h3 id="forge">Forge: accelerate the group blocking admission</h3>
+  <p>A bounded FIFO window can leave workers idle even when many later groups finish.
+    If the oldest group still needs one long trajectory, the window cannot advance.
+    <a href="../models/minimax-m4.html#specialists">MiniMax-M4</a> (§6.4.1) predicts long tails
+    and sends them to low-concurrency decoding early. Once a batch is ready, most rollout
+    workers switch to training. A small fast lane takes over stragglers, transferring KV
+    rather than repeating prefill.</p>
+  <p>Keep the behavior policy version and sampled log-probability for each segment;
+    migration does not make old tokens on-policy. Forge reports 37% and 68% reductions
+    in p90 and p99 off-policy staleness, respectively, without a throughput regression
+    in its deployment. Track completed groups per second and window stalls alongside
+    those quantiles: reallocating workers can cost more than it saves on shorter workloads.</p>
+
   <!-- ── §8 system patterns ───────────────────── -->
   <h2 id="compare">8. Current System Patterns</h2>
 

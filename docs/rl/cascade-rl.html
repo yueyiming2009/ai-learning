@@ -399,9 +399,10 @@
       <div class="distill-header nemo">Multi-Teacher On-Policy Distillation (MOPD)</div>
       <div class="distill-body">
         <p><strong>Used by:</strong> Nemotron-Cascade 2 / Nemotron 3 Ultra (as a final consolidation stage)</p>
-        <p>More than 10 domain-specialist models trained to peak performance each serve as a teacher. The student generates its own rollouts; each teacher provides token-level probability distributions on those rollouts. The student is trained to match the best teacher for each token:</p>
-        \[ \mathcal{L}_{\text{MOPD}} = -\sum_{k} w_k \sum_{t} \log \pi_\theta(a_t \mid s_t) \cdot \mathbf{1}[\text{teacher}_k \text{ is best at } t] \]
-        <p>Token-level routing means the student can simultaneously learn coding style from the code teacher, reasoning structure from the math teacher, and tool-call format from the agent teacher — on its own rollout distribution.</p>
+        <p>More than 10 domain specialists provide supervision on student rollouts. Specify how
+          teachers are assigned separately from how their scores enter the loss. For instance,
+          choosing a teacher per token would require a rule for deciding which specialist to use;
+          the fact that feedback is dense does not establish such a rule.</p>
         <span class="distill-tag tag-online">On-policy</span>
       </div>
     </div>
@@ -425,7 +426,12 @@
     <p style="font-size:0.85rem;color:var(--muted);margin:6px 0 0;">Example forward-KL supervision on prefixes from collection checkpoint \(\pi_k\). The sampled states are fixed inputs for the update, not a promise that the updated policy has the same state distribution. Unvisited states have no direct loss term; shared parameters still permit generalization or interference. See the <a href="distillation.html#on-policy">distillation guide</a> for the collection/update distinction.</p>
   </div>
 
-  <p>MOPD extends this to the multi-teacher case by routing each token to the most relevant specialist teacher. A token in a math derivation gets guidance from the math teacher; a tool-call token gets guidance from the agent teacher. The routing can be learned or rule-based (domain classification on the prompt).</p>
+  <p>Consolidation does not require a sequential cascade. <a href="../models/minimax-m4.html#specialists">M4</a>
+    trains specialists in parallel, then assigns one domain teacher to the whole example.
+    Even a tool call inside a math trajectory can be scored by that same teacher.
+    Its <a href="distillation.html#mopd">clipped sampled-token signal</a> differs from
+    the full-distribution example above. Check each domain after consolidation: a better
+    average can hide the loss of a specialist's late verification behavior.</p>
 
   <h2 id="entropy">6. Adaptive Entropy Control</h2>
   <p>During a long RL climb, both entropy collapse and excessive entropy can impede progress.
@@ -484,7 +490,7 @@
       <tr>
         <td><strong>Nemotron-Cascade 2 / Ultra</strong></td>
         <td>Sequential domain GRPO stages → MOPD consolidation</td>
-        <td>MOPD: 10+ specialist teachers, on-policy, token-routed</td>
+        <td>MOPD: 10+ specialist teachers on student rollouts</td>
         <td>Not described separately</td>
         <td>Not described</td>
       </tr>
@@ -525,7 +531,7 @@
     </div>
     <div class="summary-card">
       <div class="summary-card-label">MOPD</div>
-      <p>10+ domain-specialist teachers, token-routed on student rollouts. The generalist inherits each specialist's best behaviors simultaneously.</p>
+      <p>Multiple specialists supervise student rollouts. Teacher assignment and feedback granularity are separate choices; measure retention per domain.</p>
     </div>
     <div class="summary-card">
       <div class="summary-card-label">Entropy control</div>

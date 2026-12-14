@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Trace a sparse attention read from SSD to accelerator memory. Explore when MFlashKV's two-layer lookahead hides I/O and when attention must wait.">
+  <title>Tiered KV Cache — Serving Active History from SSD</title>
+  <link rel="canonical" href="https://yueyiming2009.github.io/ai-learning/inference/tiered-kv-cache.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      --bg: #fff; --surface: #f8f9fa; --border: #e2e5eb; --text: #1a1a2e;
+      --muted: #525a69; --accent: #0369a1; --tint: #f0f9ff;
+      --plot-axis: #64748b; --plot-violet: #6d28d9; --plot-teal: #0f766e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115; --surface: #171b21; --border: #383e48; --text: #e5e7eb;
+        --muted: #b4bcc9; --accent: #7dd3fc; --tint: #102539;
+        --plot-axis: #94a3b8; --plot-violet: #c4b5fd; --plot-teal: #5eead4;
+      }
+    }
+    body { margin: 0; font: 16px/1.75 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 20px; height: 52px; padding: 0 16px; background: var(--bg); border-bottom: 1px solid var(--border); }
+    .nav-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 0.9rem; font-weight: 600; white-space: nowrap; text-decoration: none; }
+    .nav-links { display: flex; gap: 14px; overflow-x: auto; white-space: nowrap; font-size: 0.84rem; }
+    .nav-links a { color: var(--muted); text-decoration: none; }
+    .hero { background: linear-gradient(130deg,#1e3a8a,#0369a1); color: white; padding: 52px 20px; text-align: center; }
+    .hero h1 { font-size: clamp(1.7rem,4vw,2.5rem); margin: 12px 0; line-height: 1.25; }
+    .hero p { max-width: 640px; margin: auto; }
+    .hero-pill { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; }
+    .page-wrap { max-width: 880px; margin: auto; padding: 28px 18px 64px; }
+    [id] { scroll-margin-top: 68px; }
+    h2 { margin-top: 40px; border-bottom: 1px solid var(--border); font-size: 1.4rem; line-height: 1.4; padding-bottom: 8px; }
+    .note { padding: 12px 18px; background: var(--tint); border-left: 4px solid var(--accent); }
+    li { margin: 10px 0; }
+    .figure { margin: 24px 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+    .figure canvas { display: block; width: 100%; height: 300px; }
+    .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; font-size: 0.9rem; }
+    .legend-item { display: inline-flex; align-items: center; gap: 7px; }
+    .lg { width: 24px; border-top: 3px solid var(--c); }
+    .lg.dash { border-top-style: dashed; }
+    .figure-caption, footer { color: var(--muted); font-size: 0.9rem; margin-top: 16px; }
+    input { width: 100%; accent-color: var(--accent); }
+    output { color: var(--accent); font-weight: 600; }
+  </style>
+</head>
+<body>
+<nav aria-label="Page navigation">
+  <a class="nav-brand" href="../index.html" aria-label="Home — all notes">
+    <svg class="nav-home" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+    Tiered KV Cache
+  </a>
+  <div class="nav-links">
+    <a href="#placement">Placement</a><a href="#trace">Read path</a><a href="#deadline">Deadline</a><a href="#measure">Measurement</a>
+  </div>
+</nav>
+<header class="hero">
+  <span class="hero-pill">Inference · Memory hierarchy</span>
+  <h1>Serving Active KV from SSD</h1>
+  <p>Attention needs the right blocks by a deadline. A cache miss costs time only to the extent that its work cannot overlap other computation.</p>
+</header>
+<main class="page-wrap">
+  <p>A long-running agent refers back to an old file. Its key/value vectors are still valid, but the accelerator has reused their memory. Can the next decode step read them from storage without pausing? The answer depends on <strong>when the model knows which blocks it needs</strong>.</p>
+
+  <h2 id="placement">1. Separate allocation, selection and residency</h2>
+  <ul>
+    <li><a href="kv-cache.html#cost">KV size</a> asks how much history exists. Shrinking each stored vector helps, but retained bytes still grow with session length.</li>
+    <li><a href="paged-attention.html#block-manager">PagedAttention</a> maps logical blocks to physical slots. Noncontiguous allocation reduces waste; it does not make an absent block readable.</li>
+    <li><a href="../transformer/sparse-attention.html#msa2">Sparse selection</a> asks which positions this query needs. The next query can select different blocks, so ignoring a block now is not permission to destroy it.</li>
+    <li><strong>Tiering</strong> asks which selected blocks are resident in high-bandwidth memory (HBM), where the rest live, and how to bring them back before use.</li>
+  </ul>
+  <p>In the SSD-backed MFlashKV configuration of <a href="../models/minimax-m4.html#systems">MiniMax-M4</a>, local or remote SSDs retain full histories. HBM holds active sessions' compressed indices, pinned sink and local blocks, and a cache of historical blocks. This is storage for <em>active decode</em>, not merely a saved prompt restored between requests.</p>
+
+  <h2 id="trace">2. Follow one block from selection to last use</h2>
+  <p>Take two query positions in the same request and layer. For illustration, their historical selections are {A, B, C} and {B, C, D}. A and C are resident. Six references become four distinct blocks and just two reads: B and D.</p>
+  <ol>
+    <li><strong>Select early.</strong> MSA2's layer n indexer uses the post-attention, pre-MoE state at layer n − 2. These are the target layer's actual selections, not guesses based on the previous layer's top results. The first two layers select from their own inputs.</li>
+    <li><strong>Plan and reserve.</strong> Deduplicate within the request and layer, resolve hits, then reserve a slot for each distinct miss. The reported read and allocation unit is 4 KiB. B and D therefore request 8 KiB of payload, excluding any transport overhead. Prefill selections can also warm the decode cache.</li>
+    <li><strong>Submit and return.</strong> A GPU kernel batches the SSD reads and exits. Intervening model computation runs without a resident polling kernel. Finishing submission does not mean B is visible to attention.</li>
+    <li><strong>Check completion.</strong> A separate kernel verifies completion and makes the data visible. Even if B arrives early, a late D delays attention. The runtime does not substitute a convenient resident block.</li>
+    <li><strong>Protect the slots.</strong> Both query positions use B. Its slot must remain protected through the last consumer, not merely until the read completes or the first query finishes.</li>
+  </ol>
+  <p class="note"><strong>Correctness boundary:</strong> with the same stored representations, tiering changes when the selected data arrive, not which positions participate. This says nothing about equality between sparse and dense attention.</p>
+
+  <h2 id="deadline">3. How much of a miss becomes a stall?</h2>
+  <p>Start the clock when the selection is known. Let <strong>R</strong> be the time until all required reads are ready, including planning, queuing and visibility. Let <strong>W</strong> be the independent work available before attention would use them. In a model with no resource contention, the extra wait is <strong>max(0, R − W)</strong>. Use the last required completion, not the average read latency.</p>
+  <figure class="figure">
+    <label for="window">Available overlap: <output id="window-value" for="window">80 µs</output></label>
+    <input id="window" type="range" min="0" max="200" step="10" value="80">
+    <canvas id="plot-wait" role="img" aria-label="Attention wait in microseconds versus last read readiness, with and without overlap.">Wait is zero until readiness exceeds the available overlap, then grows one for one.</canvas>
+    <div class="legend">
+      <span class="legend-item"><span class="lg" style="--c:var(--plot-violet)"></span>With overlap</span>
+      <span class="legend-item"><span class="lg dash" style="--c:var(--plot-teal)"></span>No overlap</span>
+    </div>
+    <p id="example" aria-live="polite">B ready at 50 µs, D at 110 µs: attention waits 30 µs.</p>
+    <figcaption class="figure-caption"><strong>Move the deadline, not the read.</strong> At 110 µs of overlap both example misses are hidden. At zero, the full delay is exposed. These are illustrative times, not measured SSD latencies or a conversion from layers to microseconds.</figcaption>
+  </figure>
+  <p>A hit needs no SSD read. An overlapped miss still consumes storage bandwidth and a reserved slot. If many requests miss together, queueing can push the final completion past the deadline. Faster intervening kernels can also shrink the overlap window even if the SSD is unchanged.</p>
+
+  <h2 id="measure">4. Test a latency claim without changing the question</h2>
+  <p>Replay the same selections at a concurrency where an all-HBM baseline fits. Compare resident KV, demand reads and early reads. Hold the model, precision, lengths, batching and hardware fixed. Verify selected block identities and contents first. Then separate three measurements:</p>
+  <ul>
+    <li><strong>Capacity:</strong> retained history bytes versus HBM usage, including indices, pinned blocks, cached history and reservations. Report additional sessions that fit separately from latency at fixed load.</li>
+    <li><strong>Traffic:</strong> distinct misses after deduplication, bytes per generated token, outstanding reads and queue depth. Separate cold starts from warmed sessions and local from remote storage.</li>
+    <li><strong>Critical path:</strong> last-block readiness, exposed wait per layer, and end-to-end time per output token at median and p99. Measure the token distribution directly; adding per-layer p99 values does not give token p99.</li>
+  </ul>
+  <footer><strong>Source and limits:</strong> MiniMax, <a href="https://github.com/MiniMax-AI/MiniMax-M4/blob/d9eb072eccf724f68ad96c53d0a57cd887d4843c/docs/MiniMax_M4_Technical_Report.pdf">M4 technical report</a>, §§2.1, 3.3.2 and Fig. 11. The report describes the read path and explicitly allows late reads to stall. It refers detailed cache policies and evaluation to a companion paper. The worked example and measurement plan above do not assume an eviction algorithm or a universal latency guarantee.</footer>
+</main>
+<script>
+(() => {
+  const slider = document.getElementById('window');
+  const canvas = document.getElementById('plot-wait');
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const wait = (ready, overlap) => Math.max(0, ready - overlap);
+
+  function drawPlot(canvas, cfg) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const left = 42, top = 30, right = w - 20, bottom = h - 46;
+    const X = x => left + (x - cfg.xMin) / (cfg.xMax - cfg.xMin) * (right - left);
+    const Y = y => bottom - (y - cfg.yMin) / (cfg.yMax - cfg.yMin) * (bottom - top);
+    ctx.font = '12px system-ui';
+    ctx.fillStyle = cssVar('--muted');
+    ctx.strokeStyle = cssVar('--border');
+    ctx.textAlign = 'center';
+    ctx.fillText('Last read ready (µs)', (left + right) / 2, h - 7);
+    for (const x of cfg.xTicks) {
+      ctx.beginPath(); ctx.moveTo(X(x), top); ctx.lineTo(X(x), bottom); ctx.stroke();
+      ctx.fillText(x, X(x), bottom + 17);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillText('Attention wait (µs)', left, 17);
+    ctx.textAlign = 'right';
+    for (const y of cfg.yTicks) {
+      ctx.beginPath(); ctx.moveTo(left, Y(y)); ctx.lineTo(right, Y(y)); ctx.stroke();
+      ctx.fillText(y, left - 7, Y(y) + 4);
+    }
+    ctx.strokeStyle = cssVar('--plot-axis');
+    ctx.beginPath(); ctx.moveTo(left, top); ctx.lineTo(left, bottom); ctx.lineTo(right, bottom); ctx.stroke();
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left, top, right - left, bottom - top); ctx.clip();
+    for (const s of cfg.series) {
+      ctx.strokeStyle = cssVar(s.color);
+      ctx.lineWidth = s.width;
+      ctx.setLineDash(s.dash || []);
+      ctx.beginPath();
+      for (let i = 0; i <= 260; i++) {
+        const x = cfg.xMin + (cfg.xMax - cfg.xMin) * i / 260;
+        if (i === 0) ctx.moveTo(X(x), Y(s.fn(x)));
+        else ctx.lineTo(X(x), Y(s.fn(x)));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    const overlap = Number(slider.value);
+    document.getElementById('window-value').textContent = `${overlap} µs`;
+    document.getElementById('example').textContent =
+      `B ready at 50 µs, D at 110 µs: attention waits ${wait(110, overlap)} µs.`;
+    const ticks = [0, 50, 100, 150, 200];
+    drawPlot(canvas, {
+      xMin: 0, xMax: 200, yMin: 0, yMax: 200, xTicks: ticks, yTicks: ticks,
+      series: [
+        {fn: x => wait(x, overlap), color: '--plot-violet', width: 3},
+        {fn: x => x, color: '--plot-teal', width: 2, dash: [6, 5]}
+      ]
+    });
+  }
+  slider.addEventListener('input', render);
+  let frame;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(render);
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+  render();
+})();
+</script>
+</body>
+</html>

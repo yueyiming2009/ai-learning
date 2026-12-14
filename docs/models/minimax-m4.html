@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="How MiniMax-M4 couples sparse attention to SSD reads, trains for million-token contexts and consolidates 28 specialist policies into one model.">
+  <title>MiniMax-M4 — Scaling Under Compute Constraints</title>
+  <link rel="canonical" href="https://yueyiming2009.github.io/ai-learning/models/minimax-m4.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      --bg: #fff; --surface: #f8f9fa; --border: #e2e5eb; --text: #1a1a2e;
+      --muted: #525a69; --accent: #86198f; --tint: #fdf4ff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115; --surface: #171b21; --border: #383e48; --text: #e5e7eb;
+        --muted: #b4bcc9; --accent: #f0abfc; --tint: #28172e;
+      }
+    }
+    body { margin: 0; font: 16px/1.75 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 20px; height: 52px; padding: 0 16px; background: var(--bg); border-bottom: 1px solid var(--border); }
+    .nav-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 0.9rem; font-weight: 600; white-space: nowrap; text-decoration: none; }
+    .nav-links { display: flex; gap: 14px; overflow-x: auto; white-space: nowrap; font-size: 0.84rem; }
+    .nav-links a { color: var(--muted); text-decoration: none; }
+    .hero { background: linear-gradient(130deg,#4c1d95,#86198f); color: white; padding: 52px 20px; text-align: center; }
+    .hero h1 { font-size: clamp(1.7rem,4vw,2.5rem); margin: 12px 0; line-height: 1.25; }
+    .hero p { max-width: 660px; margin: auto; }
+    .hero-pill { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; }
+    .page-wrap { max-width: 900px; margin: auto; padding: 28px 18px 64px; }
+    [id] { scroll-margin-top: 68px; }
+    h2 { margin-top: 42px; border-bottom: 1px solid var(--border); font-size: 1.42rem; line-height: 1.4; padding-bottom: 8px; }
+    h3 { font-size: 1.1rem; }
+    .model-map, .note { padding: 12px 18px; background: var(--tint); border-left: 4px solid var(--accent); }
+    .model-map p { margin: 5px 0; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; font-size: 0.93rem; }
+    th, td { text-align: left; vertical-align: top; padding: 10px; border: 1px solid var(--border); }
+    th { background: var(--surface); }
+    li { margin: 10px 0; }
+    footer { margin-top: 36px; font-size: 0.9rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+<nav aria-label="Page navigation">
+  <a class="nav-brand" href="../index.html" aria-label="Home — all notes">
+    <svg class="nav-home" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+    MiniMax-M4
+  </a>
+  <div class="nav-links">
+    <a href="#architecture">Architecture</a><a href="#training">Training</a><a href="#systems">Serving</a>
+    <a href="#specialists">Specialists</a><a href="#consolidation">Distillation</a><a href="#evidence">Evidence</a>
+  </div>
+</nav>
+<header class="hero">
+  <span class="hero-pill">Models &amp; Families · MiniMax</span>
+  <h1>MiniMax-M4 — Scaling Under Compute Constraints</h1>
+  <p>How can a model keep a million tokens available without reading them all at every step? And how can one policy learn from 28 independently trained specialists?</p>
+</header>
+<main class="page-wrap">
+  <div class="model-map">
+    <p><strong>Family:</strong> <a href="minimax-m2-5.html">M2.5</a> chose full attention. M4 uses learned sparse attention from pretraining. This is a comparison of releases, not a claim of checkpoint inheritance.</p>
+    <p><strong>Route:</strong> <a href="#architecture">What each token reads</a> → <a href="#training">how the context grows</a> → <a href="#systems">where history lives</a> → <a href="#specialists">parallel RL</a> → <a href="#consolidation">one student</a> → <a href="#evidence">what was measured</a>.</p>
+    <p><strong>Source:</strong> MiniMax, <a href="https://github.com/MiniMax-AI/MiniMax-M4/blob/d9eb072eccf724f68ad96c53d0a57cd887d4843c/docs/MiniMax_M4_Technical_Report.pdf">MiniMax-M4: Scaling Model Intelligence Under Compute Constraints</a>. Section and figure numbers refer to this report.</p>
+  </div>
+
+  <h2 id="architecture">1. Which tokens and which experts do the work?</h2>
+  <p>MiniMax describes a native multimodal mixture of experts with 2.74 trillion parameters, 66 billion active per token. Of 68 decoder layers, the first four have dense feed-forward networks. All 68 use MiniMax Sparse Attention 2 (MSA2). Two different routing decisions happen inside the decoder (§§2, 4.2).</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Decision</th><th scope="col">Mechanism</th><th scope="col">What it limits</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Which past tokens?</th><td>A 16-head indexer learns to pool four index keys into one. Each query selects up to 128 blocks of 16 original tokens, shared across the 128 main query heads.</td><td>At most 2,048 token positions for the main softmax. The indexer still scans a history that grows with context.</td></tr>
+        <tr><th scope="row">Which weights for text?</th><td>Each text token chooses four of 384 routed experts alongside a shared expert. A balancing bias affects selection; the mixture weights use the original scores.</td><td>Routed computation per text token, not the number of tokens arriving at a popular expert.</td></tr>
+        <tr><th scope="row">Which visual tokens for each expert?</th><td>Within a contiguous visual block, each expert chooses a quota of tokens. Similar patches would otherwise tend to choose the same experts.</td><td>Visual load per expert. This does not promise exactly four routed experts for every patch.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>One shared 256-component vector per token and layer supplies both key and value. The key uses 64 rotary dimensions; the value uses only the other 192. That avoids undoing a rotation on the value after rounding in reduced precision. <strong>Pooling index keys does not pool the values</strong> used to answer the query. See <a href="../transformer/sparse-attention.html#msa2">selection versus retrieval</a> and <a href="../transformer/moe-routing.html#routing-schemes">token versus expert choice</a>.</p>
+
+  <h2 id="training">2. Extend the context before specializing the policy</h2>
+  <ol>
+    <li><strong>Pretrain at 24K.</strong> Train sparse attention from scratch on multimodal data. The optimizer treats projection heads and feed-forward gate/up matrices as separate units for Muon rather than orthogonalizing one fused storage tensor (§§2.3, 4).</li>
+    <li><strong>Extend to 192K.</strong> Introduce agent trajectories alongside long natural documents. The documents supply distant dependencies; replaying pretraining data also helps preserve general capabilities (§5.2).</li>
+    <li><strong>Extend to 1M.</strong> Keep the natural-data/trajectory balance but change the length distribution. Shorter examples remain in the mix. A separate trajectory-heavy supervised fine-tuning stage prepares the starting policy for RL.</li>
+  </ol>
+  <p>Even with a fixed main-attention budget, long examples strain distributed training. <a href="../systems/sequence-parallelism.html#magisparse">MagiSparse</a> exchanges the small index keys and main KV on different schedules. For vision, the training stack balances work first across data-parallel ranks, then at image and token granularity: equal sample counts are a poor proxy for the cost of a long video (§3.2).</p>
+
+  <h2 id="systems">3. The storage decision starts two layers early</h2>
+  <p>Suppose a coding agent returns to a definition it read many turns ago. The last query may have ignored that definition. Discarding its KV would prevent the new query from selecting it. M4 therefore separates the history it <em>retains</em> from the blocks it <em>reads</em>.</p>
+  <p>In the SSD-backed configuration, the indexer for layer 12 can use the state after attention and before the MoE in layer 10. It selects layer 12's own blocks. MFlashKV can issue reads during intervening work; layer 12 waits for the last required block. The first two layers have no such head start. Try the <a href="../inference/tiered-kv-cache.html#deadline">read-deadline experiment</a> (§§2.1, 3.3.2).</p>
+  <h3>Removing a memory bottleneck can expose another limit</h3>
+  <p>During decode, small attention batches can already keep the device busy while each routed expert sees very few tokens. On non-supernode deployments MiniMax describes <a href="../inference/moe-serving.html#afd">separate attention and feed-forward pools</a>. Combining more requests helps until returning expert outputs takes longer than computing them (§3.3.3).</p>
+  <p>During sustained prefill, an expensive projection can leave the device running at a reduced clock for the next kernel. The report found that changing the projection's power demand could benefit its successors more than skipping the projection in a timing experiment. Benchmark the steady-state sequence, not just the sum of isolated kernel times (§3.3.4).</p>
+
+  <h2 id="specialists">4. Scale out: give specialists different tasks</h2>
+  <p>The 28 specialists are separately trained <strong>policies</strong>, not the 384 routed feed-forward experts in a layer. They train in parallel across clusters on tasks ranging from repository work to computer use. Three decisions shape the experience each policy sees (§§6.1–6.4).</p>
+  <ul>
+    <li><strong>What counts as a task?</strong> MSynth packages a query, a reproducible world and a hidden verifier. Broad task mining and targeted repairs feed the same <a href="../rl/env-task-generation.html#msynth">blind review and refinement loop</a>.</li>
+    <li><strong>What counts as efficient?</strong> Charging only for output length can encourage shorter replies without fewer interactions. A separate turn cost makes another tool round a distinct decision. Compare <a href="../evaluation/agent-evaluation.html#effort-frontier">success, tokens and turns within each harness</a>.</li>
+    <li><strong>What happens to slow trajectories?</strong> Forge can move them to a <a href="../rl/async-rl.html#forge">low-concurrency decode pool</a> while the main pool trains. It also <a href="../inference/rl-inference.html#anchor-replay">trains the draft model at actual rollout anchors</a> as the target policy changes.</li>
+  </ul>
+
+  <h2 id="consolidation">5. Scale in: one teacher per example, feedback per token</h2>
+  <p>In multi-teacher on-policy distillation (MOPD), the student calls tools and observes their responses. The assigned domain expert scores the student's sampled tokens under that same history by batched prefill. It need not run a second environment or transmit a vocabulary-sized distribution. The <a href="../rl/distillation.html#mopd">sampled-token update</a> separates disagreement with the teacher from drift since rollout (§6.3).</p>
+  <p>Equal prompt counts need not yield equal influence. If two domains each retain ten trajectories but one averages 8,000 valid tokens and the other 2,000, the first supplies 80% of the tokens under token aggregation. That is an illustrative count, not a gradient-share guarantee. Failures and filtering change it again.</p>
+  <p class="note"><strong>When should the student see the end?</strong> Start by shortening both rollout and teacher scoring. Early actions often contain useful disagreements; later states can be unfamiliar to the teacher after many student choices. Once prefixes improve, extend domains where final checks matter. Figure 19 compares this schedule with full-length training from the start on DeepSWE v1.1, ProgramBench and AutomationBench. It does not establish a universal cutoff.</p>
+
+  <h2 id="evidence">6. What do the comparisons establish?</h2>
+  <p>MiniMax reports higher pass rates at about 80% of the output length for joint turn and length penalties versus length alone on DeepSWE v1.1 across two harnesses (Fig. 16). That is a narrower claim than saying that the model is faster on arbitrary desktop tasks. Section 7 explicitly reports interaction overhead and competition for window focus.</p>
+  <p>For the broader results, Appendix B distinguishes in-house runs, third-party runs and published scores. Check harness and budget before ranking checkpoints. Figure 1 compares complete serving configurations, not identical software on two chips. Figure 2 separates measured RL scaling from projected gains. Neither a million-token input limit nor a selected demonstration measures reliable completion across that entire horizon.</p>
+  <footer>Compare <a href="kimi-k3.html">Kimi K3's teacher assignment</a> · <a href="../rl/rl-scaling.html">Reading RL scaling curves</a> · <a href="../index.html#models-minimax">MiniMax family</a></footer>
+</main>
+</body>
+</html>

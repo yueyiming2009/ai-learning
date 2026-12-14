@@ -743,17 +743,35 @@
 
   <h2 id="mopd">8. Multi-Teacher On-Policy Distillation (MOPD)</h2>
 
-  <p>On-policy distillation generalizes naturally to multiple teachers. When each teacher is a domain specialist — one trained on math, one on code, one on agentic tasks — the student can be routed to the most relevant teacher at each token during its rollout:</p>
+  <p><strong>Who scores the example?</strong> and <strong>how often does the student receive feedback?</strong>
+    are independent questions. A router could choose a different teacher at each token, but
+    token-level feedback does not require it. <a href="../models/kimi-k3.html#training-recipe">Kimi K3</a>
+    assigns by domain and effort. <a href="../models/minimax-m4.html#consolidation">MiniMax-M4</a>
+    assigns one expert by domain and controls the effort mixture separately.</p>
 
+  <h3>Worked update: one student action, two different clips</h3>
+  <p>In M4 (§6.3, Eqs. 32–34), the rollout policy samples action \(a_t\) at history \(s_t\).
+    The frozen domain expert \(E_d\) sees exactly that prefix, including tool replies.
+    Write \(e_t,b_t,u_t\) for the log-probability of this same token under the expert,
+    rollout policy and current trainable student respectively. The per-token loss before
+    averaging over valid tokens is</p>
   \[
-    \mathcal{L}_{\text{MOPD}} = -\sum_{k} w_k \sum_{t} \log \pi_\theta(a_t \mid s_t) \cdot \mathbf{1}[\text{teacher}_k \text{ is best at } t], \quad s_t \sim \pi_\theta
+    A_t = \operatorname{clip}(e_t-b_t,-c_-,c_+), \qquad
+    \ell_t = -\operatorname{stopgrad}\!\left[\min(\exp(u_t-b_t),c)\,A_t\right]u_t .
   \]
-
-  <p>Each token in the student's rollout is guided by whichever specialist teacher is most competent for that token's context. A token inside a mathematical derivation gets gradients from the math teacher; a tool-call token gets gradients from the agent teacher. The student simultaneously learns from all teachers without any specialist needing to cover the full domain.</p>
-
-  <p>MOPD is used in Nemotron-Cascade 2 and Nemotron 3 Ultra with 10+ specialist teachers as a final consolidation stage after sequential domain RL. Because the student generates the rollouts, teacher routing happens in the context of states the student actually produces, addressing the expert/learner coverage gap rather than guaranteeing a match to every future deployment distribution.</p>
-
-  <p>See <a href="cascade-rl.html">Cascade RL</a> for full coverage of MOPD in the multi-stage training context.</p>
+  <p>The signed gap measures <strong>teacher disagreement</strong>. M4 clips both tails
+    without centering the result. The separate CISPO upper cap limits <strong>policy drift</strong>
+    in the importance weight; there is no lower ratio clip. Only the final log-probability
+    receives a direct gradient. For example, if the expert assigns 0.2 and the rollout
+    policy 0.1, the raw gap is log 2. If the student still assigns 0.1, the raw importance
+    ratio is 1, not 2. No full-vocabulary transfer or expert-generated rollout is needed.</p>
+  <p><strong>Which prefixes?</strong> M4 first truncates both student generation and expert
+    scoring. Early tokens are cheaper to collect, and the teacher may be less reliable after
+    many unexpected student actions. Extend the horizon after prefix learning stabilizes
+    when a domain depends on late behavior such as final verification. Compare success
+    against GPU-hours with full-length training from the start (Fig. 19), not just loss per step.
+    See <a href="cascade-rl.html#mopd">Cascade RL</a> for how consolidation differs from the
+    schedule used to train the specialists.</p>
 
   <h2 id="vs-rl">9. Distillation vs RL from Scratch</h2>
 

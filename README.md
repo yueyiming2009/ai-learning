@@ -205,7 +205,7 @@ in their own domains.
 | Qwen | [Qwen3.5](docs/models/qwen-3-5.html) covers the hybrid family, dense/MoE variants, and SFT sharding; [Qwen3.8-Flash-Next](docs/models/qwen-3-8-next.html) compares matched training runs, draft-index reuse and task results across three baselines. |
 | Kimi | [K3](docs/models/kimi-k3.html) connects its hybrid architecture to multimodal pre-training, nine domain/effort teachers, token-reward MOPD, and persistent long-horizon RL state. |
 | GLM | [GLM-5 / 5.2](docs/models/glm-5.html) shares a release-series page with architectural changes and training/serving notes. |
-| MiniMax | [M2.5](docs/models/minimax-m2-5.html) connects the full-attention decision to its agentic-training emphasis. |
+| MiniMax | [M2.5](docs/models/minimax-m2-5.html) chose full attention; [M4](docs/models/minimax-m4.html) connects sparse retrieval and SSD-backed serving to parallel specialist training and consolidation. This compares releases, not checkpoint ancestry. |
 | Nemotron | [Core 3 / Lightning](docs/models/nemotron-3.html) links to [Nano Omni](docs/models/nemotron-3-nano-omni.html), [3.5 Super VL](docs/models/nemotron-3-5-super-vl.html), its compressed [Bolt 74B](docs/models/nemotron-3-5-bolt-74b.html) descendant, and the separate Gemma-derived [Bolt E4B](docs/models/nemotron-3-5-bolt-e4b.html). Each branch has architecture, training, systems budgets, and release evidence. |
 | Gemma | [DiffusionGemma](docs/models/diffusion-gemma.html) is a diffusion adaptation of Gemma 4; [Bolt E4B](docs/models/nemotron-3-5-bolt-e4b.html), indexed under Nemotron, is a separate RL adaptation of Gemma-4-E4B-it. |
 | OpenAI GPT | [GPT-6 Astra](docs/models/gpt-6-astra.html) distinguishes public behavior/evaluations from undisclosed architecture and training. |
@@ -218,7 +218,7 @@ Legacy model URLs and their section fragments remain supported through redirects
 
 ### 07 · Inference — [docs/inference/](docs/inference/)
 Serving a trained model fast — the prefill/decode compute model, KV cache, and batching;
-techniques (FlashAttention, PagedAttention, speculative decoding, quantization, prefill–decode
+techniques (FlashAttention, PagedAttention, [tiered KV storage](docs/inference/tiered-kv-cache.html), speculative decoding, quantization, prefill–decode
 disaggregation, MoE serving and the expert coverage law); and workloads (offline batch, online SLO serving, RL rollout/reward serving).
 
 ### 08 · Evaluation — [docs/evaluation/](docs/evaluation/)

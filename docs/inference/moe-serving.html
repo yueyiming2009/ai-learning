@@ -485,7 +485,20 @@
   For a dense model, "keep the batch full" means keep it near \(I^*\). For an MoE it means keep it near \(I^* E/k\) — thousands of concurrent requests. No single replica gathers that from one GPU's worth of KV cache, which is why large-scale MoE decode is deployed as a wide, disaggregated cluster: prefill and decode split onto separate pools (<a href="pd-disaggregation.html">P/D disaggregation</a>) so the decode pool aggregates requests from many prefill workers, with expert parallelism spread across many nodes purely to make the batch big enough. The deployment shape is a direct consequence of the coverage law, not of model size.
 </p>
 
-<h3>EP + DP beats TP at decode</h3>
+<h3 id="afd">Different batch sizes inside one decode step</h3>
+<p>Prefill/decode disaggregation splits phases. <strong>Attention–FFN disaggregation</strong>
+  splits a decoder layer: several attention ranks send small micro-batches to a pool of
+  routed experts, then receive the combined outputs. If attention is already efficient at
+  small batch sizes, the expert pool can still benefit from aggregating more tokens per
+  weight read. Unlike a one-time prompt KV transfer, dispatch and combine recur at each MoE layer.</p>
+<p>With enough independent micro-batches and full overlap, the steady-state interval is at
+  least the longest of attention, expert compute and communication times. That is not a single
+  request's latency. In <a href="../models/minimax-m4.html#systems">M4</a> (§3.3.3, Fig. 12),
+  returning outputs limited useful aggregation before the experts reached compute saturation.
+  Widening the expert group from 16 to 32 did not lift that token limit. Measure the combine
+  path before assuming that expert-parallel traffic is negligible.</p>
+
+<h3>When EP + DP beats TP at decode</h3>
 <p>
   Two ways to split experts across devices, and coverage decides between them:
 </p>
@@ -501,7 +514,7 @@
   </table>
 </div>
 <p>
-  Both reduce per-device bytes by the parallel degree, so bandwidth is a wash. The difference is everything else: TP adds a latency-bound AllReduce on the critical path of every layer and shrinks the already-tiny decode GEMMs, while EP's AllToAll moves activations whose size is \(Bk D\) — negligible at decode batch sizes, in contrast to <a href="../systems/moe-parallelism.html#dispatch">training</a>, where AllToAll on the full token batch is the dominant cost. Hence the standard serving recipe, EP + DP with TP=1, which shows up in vLLM as <code>--enable-expert-parallel</code> with data parallelism rather than tensor parallelism (the same configuration <a href="rl-inference.html">RL Inference</a> recommends for MoE reward models).
+  Both reduce expected weight bytes per device by the parallel degree. TP adds a latency-bound AllReduce and shrinks the decode GEMMs; EP moves activations of order \(Bk D\). That transfer can be small at low concurrency but binding under aggregation, as above. Compare <a href="../systems/moe-parallelism.html#dispatch">training dispatch</a>. One serving recipe is EP + DP with TP=1: in vLLM, <code>--enable-expert-parallel</code> with data parallelism rather than tensor parallelism (see <a href="rl-inference.html">RL Inference</a>).
 </p>
 
 <h3>RL rollout generation is the worst case</h3>
